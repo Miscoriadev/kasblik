@@ -133,8 +133,8 @@ def test_names_are_matched_before_accounts(categorized):
         ({"bank_names": ["corner market 12"]}, "Corner Market"),
         ({"name": "corner market"}, "update_beneficiaries"),
         ({"accounts": ["NL00 TEST 0000 0000 11"]}, "Corner Market"),
-        ({"name": "RAILWAY"}, "update_beneficiaries"),
-        ({"bank_names": ["railway"]}, "Railway"),
+        ({"name": "RAILWAY"}, "already used by beneficiaries[0]"),
+        ({"bank_names": ["railway"]}, "already used by beneficiaries[0]"),
     ],
 )
 def test_a_refused_beneficiary_saves_none_of_the_batch(categorized, changes, message):
@@ -242,3 +242,39 @@ def test_imported_card_purchases_are_listed(spending):
     add_account(spending, "card", None, "Credit card", source="card")
     add_transaction(spending, "card", "2026-03-01", -700, "Streaming", {"bank_transaction_code": {"description": "Purchase"}})
     assert "Streaming" in [payee["name"] for payee in uncategorized_expenditures(spending)["payees"]]
+
+
+@pytest.mark.parametrize(
+    ("repeated", "message"),
+    [
+        ({"name": "kiosk", "bank_names": ["OTHER"]}, 'name "kiosk" is already used by beneficiaries[0]'),
+        ({"name": "Other", "bank_names": ["Kiosk  1"]}, 'name "kiosk 1" is already used by beneficiaries[0]'),
+        ({"name": "Other", "accounts": ["nl00 test 0000 0000 50"]}, 'account "NL00TEST0000000050" is already used by beneficiaries[0]'),
+    ],
+)
+def test_a_repeat_within_an_import_names_the_earlier_entry(categorized, repeated, message):
+    kiosk = {"name": "Kiosk", "bank_names": ["KIOSK 1"], "accounts": ["NL00TEST0000000050"], "categories": ["Groceries"]}
+    with pytest.raises(ValueError) as refusal:
+        import_beneficiaries(categorized, [kiosk, {**repeated, "categories": ["Groceries"]}])
+    assert str(refusal.value) == f"beneficiaries[1]: {message}"
+
+
+def test_a_beneficiarys_categories_are_sorted_ignoring_capitals(database):
+    create_categories(database, [{"name": name, "description": name} for name in ["Bananas", "apples"]])
+    [fruit] = import_beneficiaries(database, [{"name": "Fruit", "bank_names": ["FRUIT"], "categories": ["Bananas", "apples"]}])
+    assert fruit["categories"] == ["apples", "Bananas"]
+
+
+def test_payees_with_as_many_payments_are_ordered_by_amount_then_name(categorized):
+    add_account(categorized, "main", "NL00TEST0000000001", "J. Doe")
+    for party, cents in [("Cheap", -100), ("Beta", -500), ("Alpha", -500)]:
+        add_transaction(categorized, "main", "2026-03-01", cents, party)
+    assert [payee["name"] for payee in uncategorized_expenditures(categorized)["payees"]] == ["Alpha", "Beta", "Cheap"]
+
+
+def test_at_most_three_descriptions_are_given_latest_first_without_repeats(categorized):
+    add_account(categorized, "main", "NL00TEST0000000001", "J. Doe")
+    for day, description in [("01", "oldest"), ("02", "older"), ("03", "repeated"), ("04", "newer"), ("05", "repeated")]:
+        pay_to(categorized, f"2026-03-{day}", -100, "Kiosk", description=description)
+    [kiosk] = uncategorized_expenditures(categorized)["payees"]
+    assert kiosk["descriptions"] == ["repeated", "newer", "older"]

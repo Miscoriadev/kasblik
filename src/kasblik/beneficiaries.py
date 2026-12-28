@@ -51,10 +51,16 @@ def normalized_account(account):
     return "".join(account.split()).upper()
 
 
-def checked_name(database, value, label):
+def refuse_repeat_within_batch(label, kind, value, owner_id, batch_ids):
+    if owner_id in batch_ids:
+        raise ValueError(f'{label}: {kind} "{value}" is already used by beneficiaries[{batch_ids.index(owner_id)}]')
+
+
+def checked_name(database, value, label, batch_ids):
     name = checked_text(value, f"{label} name")
     for beneficiary in database.execute("SELECT id, name FROM beneficiaries"):
         if normalized_name(beneficiary["name"]) == normalized_name(name):
+            refuse_repeat_within_batch(label, "name", name, beneficiary["id"], batch_ids)
             raise ValueError(
                 f"{label}: {beneficiary['name']} already exists (id {beneficiary['id']}); use update_beneficiaries to change it"
             )
@@ -80,7 +86,7 @@ def checked_categories(database, values, label):
     return sorted(chosen)
 
 
-def add_identifiers(database, beneficiary_id, kind, values, label):
+def add_identifiers(database, beneficiary_id, kind, values, label, batch_ids):
     for value in values:
         owner = database.execute(
             "SELECT id, name FROM beneficiaries JOIN beneficiary_identifiers ON beneficiary_id = id "
@@ -88,6 +94,7 @@ def add_identifiers(database, beneficiary_id, kind, values, label):
             (kind, value),
         ).fetchone()
         if owner:
+            refuse_repeat_within_batch(label, kind, value, owner["id"], batch_ids)
             raise ValueError(f'{label}: {kind} "{value}" already belongs to {owner["name"]} (id {owner["id"]})')
         database.execute(
             "INSERT INTO beneficiary_identifiers (kind, value, beneficiary_id) VALUES (?, ?, ?)",
@@ -102,7 +109,8 @@ def read_beneficiaries(database):
     }
     for row in database.execute("SELECT beneficiary_id, kind, value FROM beneficiary_identifiers ORDER BY value"):
         beneficiaries[row["beneficiary_id"]][IDENTIFIER_FIELDS[row["kind"]]].append(row["value"])
-    for row in database.execute("SELECT beneficiary_id, category_name FROM beneficiary_categories ORDER BY category_name"):
+    linked_categories = database.execute("SELECT beneficiary_id, category_name FROM beneficiary_categories")
+    for row in sorted(linked_categories, key=lambda row: row["category_name"].lower()):
         beneficiaries[row["beneficiary_id"]]["categories"].append(row["category_name"])
     return beneficiaries
 
@@ -121,15 +129,15 @@ def import_beneficiaries(database, beneficiaries):
             unknown_fields = set(beneficiary) - IMPORT_FIELDS
             if unknown_fields:
                 raise ValueError(f"{label} has unknown fields: {', '.join(sorted(map(str, unknown_fields)))}")
-            name = checked_name(database, beneficiary.get("name"), label)
+            name = checked_name(database, beneficiary.get("name"), label, imported_ids)
             bank_names = checked_identifiers(beneficiary.get("bank_names", []), f"{label} bank_names", normalized_name)
             accounts = checked_identifiers(beneficiary.get("accounts", []), f"{label} accounts", normalized_account)
             categories = checked_categories(database, beneficiary.get("categories"), f"{label} categories")
             if not bank_names and not accounts:
                 raise ValueError(f"{label} needs at least one bank name or account")
             beneficiary_id = database.execute("INSERT INTO beneficiaries (name) VALUES (?)", (name,)).lastrowid
-            add_identifiers(database, beneficiary_id, "name", bank_names, label)
-            add_identifiers(database, beneficiary_id, "account", accounts, label)
+            add_identifiers(database, beneficiary_id, "name", bank_names, label, imported_ids)
+            add_identifiers(database, beneficiary_id, "account", accounts, label, imported_ids)
             database.executemany(
                 "INSERT INTO beneficiary_categories (beneficiary_id, category_name) VALUES (?, ?)",
                 [(beneficiary_id, category) for category in categories],
