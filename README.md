@@ -34,7 +34,7 @@ and years ahead.
 |---|---|---|
 | **Banks** | Most European banks, through PSD2 open banking via [Enable Banking](https://enablebanking.com) | Tested with ING and Revolut; other banks beta |
 | **Investment platforms** | Trading 212 (Invest and Stocks ISA accounts) | Tested. More platforms can be added |
-| **CSV imports** | ING account history, ING credit card | Tested |
+| **CSV imports** | ING account history and credit card, Rabobank savings account and credit card | Tested |
 | **Prices** | [Tiingo](https://www.tiingo.com) closing prices (US stocks), ECB exchange rates | For the history of your investment value |
 
 Is your bank, platform or CSV format missing or not working right? See
@@ -153,7 +153,10 @@ day, so each payment lands on its own date.
    "paid by credit card" are taken out of that bill so they count once. Investment deposits
    paid by card (no matching bank payment within 5 days) are taken out of the next bill too.
    With an imported card CSV, lines also match card payments and card-paid lines use their
-   actual card amount; an older import never makes the total wrong.
+   actual card amount; an older import never makes the total wrong. For a Rabobank card, the
+   imported purchases count as spending on their own date, and the bills and top-ups they
+   explain don't. A bill newer than the import counts only for what the import doesn't
+   explain, and purchases that aren't billed yet leave the balance at the next bill.
 4. **One-offs.** Spending that isn't recurring and matches no budget line, minus money that
    came back the same way (refunds, payment requests, gifts). Payments with the joint
    account's other holder are household transfers and left out, as are purchases of
@@ -278,6 +281,12 @@ Credit card transaction downloads import the same way. Supported formats:
 |---|---|
 | ING account history | Mijn ING: Service, "Af- en bijschrijvingen downloaden", the account, the earliest "Van datum", comma-separated CSV (English column names) |
 | ING credit card | Mijn ING: the credit card, download transactions (semicolon CSV, English column names) |
+| Rabobank savings account | Rabobank website: download the savings account's transactions as CSV, from the earliest date |
+| Rabobank credit card | Rabobank website: the credit card, download transactions as CSV |
+
+A Rabobank savings account isn't in the bank connection, so its import adds the account itself.
+It counts as cash, transfers to and from it don't count as spending or income, and its balance
+follows the transfers your connected accounts show until the next import adds the interest.
 
 `./kasblik --help` lists every command and rule.
 

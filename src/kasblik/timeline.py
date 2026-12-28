@@ -59,7 +59,8 @@ def build_timeline(database, model, start, end, granularity):
             forecast_dividends = round(forecast_value * dividend_growth)
         if is_forecast:
             money_in, money_out, one_off, planned, dividends = forecast_in, forecast_out, forecast_one_off, forecast_planned, forecast_dividends
-            balance = model["balance_now"] + sum(event["cents"] for event in future_events)
+            card_bill = model["card_unpaid"]["cents"] if model["card_unpaid"]["due"] < period_end else 0
+            balance = model["balance_now"] + sum(event["cents"] for event in future_events) - card_bill
             investment_value, investment_low, investment_high = forecast_value, forecast_low, forecast_high
             if not has_likely_range:
                 investment_low = investment_high = None

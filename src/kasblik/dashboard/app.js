@@ -6,6 +6,7 @@ import "./components/bar-chart.js";
 import "./components/budget-editor.js";
 import { periodLabel } from "./components/planned-purchases.js";
 import "./components/range-filter.js";
+import { decodeCsv } from "./lib/csv-text.js";
 import { forget, loadStored, store } from "./lib/stored.js";
 import {
   formatCompactMoney,
@@ -94,13 +95,16 @@ function accountLabel(account) {
   if (account.source === "card") {
     return `${account.bank} credit card`;
   }
+  if (account.source === "savings") {
+    return `${account.bank} savings`;
+  }
   const hasSeveralHolders = account.name?.includes(",");
   return hasSeveralHolders ? `${account.bank} joint` : account.bank;
 }
 
 function showNetWorth(accounts, today) {
   const groups = [
-    { name: "Cash", color: "series-1", accounts: accounts.filter((account) => account.source === "enable_banking") },
+    { name: "Cash", color: "series-1", accounts: accounts.filter((account) => ["enable_banking", "savings"].includes(account.source)) },
     { name: "Investments", color: "series-2", accounts: accounts.filter((account) => account.source === "trading212") },
   ]
     .filter((group) => group.accounts.length)
@@ -613,7 +617,7 @@ function showTables(forecast, accounts) {
       {
         key: "consent_valid_until",
         label: "Access",
-        format: (validUntil, account) => (account.source === "card" ? `CSV import, up to ${formatDate(account.last_transaction)}` : consentStatus(validUntil)),
+        format: (validUntil, account) => (["card", "savings"].includes(account.source) ? `CSV import, up to ${formatDate(account.last_transaction)}` : consentStatus(validUntil)),
       },
     ],
     rows: accounts,
@@ -799,7 +803,7 @@ async function importFile(event, log) {
       new Request("api/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: file.name, content: await file.text() }),
+        body: JSON.stringify({ filename: file.name, content: decodeCsv(await file.arrayBuffer()) }),
       }),
     );
     const lines = result.error ? [`Not imported: ${result.error}`] : result.log;

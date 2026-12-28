@@ -368,7 +368,8 @@
           <h3>Bank history (CSV)</h3>
           <p class="muted">
             For older transactions than the bank connection shares (many banks share only 90 days once the login is older than
-            that). Only days before the connection's first transaction are added, so importing again is safe. Supported:
+            that). Only days before the connection's first transaction are added, so importing again is safe. A savings
+            account the bank connection doesn't share is added with its balance. Supported:
           </p>
           <ul class="muted import-formats" data-kind="history"></ul>
           <input type="file" id="import-history-file" accept=".csv,text/csv" aria-label="Bank history CSV file" />
@@ -379,7 +380,8 @@
           <p class="muted">
             Shows what the card bill is made of: budget lines also match card payments, and lines marked "Card" use their
             actual card amount. The forecast keeps using the card bill from the bank, so an older import doesn't make it
-            wrong. Importing again adds only new ones. Supported:
+            wrong. For Rabobank, purchases count on their own date instead of the bill and top-ups. Importing again adds
+            only new ones. Supported:
           </p>
           <ul class="muted import-formats" data-kind="card"></ul>
           <input type="file" id="import-card-file" accept=".csv,text/csv" aria-label="Credit card CSV file" />
