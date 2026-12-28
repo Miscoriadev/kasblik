@@ -133,6 +133,34 @@ def read_beneficiaries(database):
     return beneficiaries
 
 
+def payee_names_per_account(payments):
+    names = {}
+    for payment in payments:
+        payee_name = normalized_name(payment["party"])
+        if payee_name not in NAMELESS_PARTIES and payment["counterparty_account"]:
+            names.setdefault(normalized_account(payment["counterparty_account"]), set()).add(payee_name)
+    return names
+
+
+def with_account_matches(database, beneficiaries, payments):
+    find = beneficiary_finder(database)
+    names = payee_names_per_account(payments)
+    return [
+        {
+            **beneficiary,
+            "account_matches": {
+                account: [
+                    name
+                    for name in sorted(names.get(account, ()))
+                    if find(name, None) != beneficiary["id"] and find(name, account) == beneficiary["id"]
+                ]
+                for account in beneficiary["accounts"]
+            },
+        }
+        for beneficiary in beneficiaries
+    ]
+
+
 def import_beneficiaries(database, beneficiaries):
     if not isinstance(beneficiaries, list) or not beneficiaries:
         raise ValueError("beneficiaries must be a non-empty list")
@@ -162,7 +190,7 @@ def import_beneficiaries(database, beneficiaries):
             )
             imported_ids.append(beneficiary_id)
     saved = read_beneficiaries(database)
-    return [saved[beneficiary_id] for beneficiary_id in imported_ids]
+    return with_account_matches(database, [saved[beneficiary_id] for beneficiary_id in imported_ids], expenditures(database))
 
 
 def update_beneficiaries(database, beneficiaries):
@@ -199,9 +227,8 @@ def update_beneficiaries(database, beneficiaries):
                 raise ValueError(f"{label} needs at least one bank name, account or pattern")
             updated_ids.append(beneficiary_id)
             updates.append((label, beneficiary_id, changes))
-        payee_names = set()
-        if any({**stored[beneficiary_id], **changes}["patterns"] for _, beneficiary_id, changes in updates):
-            payee_names = {normalized_name(payment["party"]) for payment in expenditures(database)} - set(NAMELESS_PARTIES)
+        payments = expenditures(database)
+        payee_names = {normalized_name(payment["party"]) for payment in payments} - set(NAMELESS_PARTIES)
         for _, beneficiary_id, changes in updates:
             for kind, field in IDENTIFIER_FIELDS.items():
                 if field in changes:
@@ -234,7 +261,7 @@ def update_beneficiaries(database, beneficiaries):
                 )
     saved = read_beneficiaries(database)
     find = beneficiary_finder(database)
-    return [
+    updated = [
         {
             **saved[beneficiary_id],
             "pattern_matches": {
@@ -244,6 +271,7 @@ def update_beneficiaries(database, beneficiaries):
         }
         for beneficiary_id in updated_ids
     ]
+    return with_account_matches(database, updated, payments)
 
 
 def search_beneficiaries(database, text):
@@ -257,7 +285,8 @@ def search_beneficiaries(database, text):
         )
         or any(normalized_account(text) in account for account in beneficiary["accounts"])
     ]
-    return sorted(matches, key=lambda beneficiary: beneficiary["name"].lower())
+    matches.sort(key=lambda beneficiary: beneficiary["name"].lower())
+    return with_account_matches(database, matches, expenditures(database))
 
 
 def beneficiary_finder(database):
@@ -297,18 +326,15 @@ def uncategorized_expenditures(database, limit=10):
     if type(limit) is not int or not 1 <= limit <= UNCATEGORIZED_MAX_LIMIT:
         raise ValueError(f"limit must be a whole number from 1 to {UNCATEGORIZED_MAX_LIMIT}")
     find = beneficiary_finder(database)
+    payments = expenditures(database)
+    names_per_account = payee_names_per_account(payments)
     payments_per_payee = {}
-    payee_names_per_account = {}
     payments_without_name = 0
-    for payment in sorted(expenditures(database), key=lambda payment: payment["date"], reverse=True):
+    for payment in sorted(payments, key=lambda payment: payment["date"], reverse=True):
         payee_name = normalized_name(payment["party"])
-        has_name = payee_name not in NAMELESS_PARTIES
-        account = payment["counterparty_account"]
-        if has_name and account:
-            payee_names_per_account.setdefault(normalized_account(account), set()).add(payee_name)
-        if find(payment["party"], account) is not None:
+        if find(payment["party"], payment["counterparty_account"]) is not None:
             continue
-        if has_name:
+        if payee_name not in NAMELESS_PARTIES:
             payments_per_payee.setdefault(payee_name, []).append(payment)
         else:
             payments_without_name += 1
@@ -328,7 +354,7 @@ def uncategorized_expenditures(database, limit=10):
                 "last_date": payments[0]["date"].isoformat(),
                 "descriptions": list(descriptions)[:DESCRIPTIONS_PER_PAYEE],
                 "accounts": [
-                    {"account": account, "other_payee_names": len(payee_names_per_account[account] - {payee_name})}
+                    {"account": account, "other_payee_names": len(names_per_account[account] - {payee_name})}
                     for account in sorted(accounts)
                 ],
             }

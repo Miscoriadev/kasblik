@@ -89,6 +89,7 @@ def test_import_keeps_several_names_and_accounts(categorized):
         "accounts": ["NL00TEST0000000011"],
         "patterns": [],
         "categories": ["Groceries"],
+        "account_matches": {"NL00TEST0000000011": []},
     }
     assert [category["beneficiaries"] for category in list_categories(categorized)] == [1, 0]
 
@@ -424,3 +425,37 @@ def test_a_beneficiary_is_updated_once_per_call(spending, kiosk):
 def test_updates_must_be_a_list_of_objects(spending, refused):
     with pytest.raises(ValueError, match="beneficiaries"):
         update_beneficiaries(spending, refused)
+
+
+def test_an_account_reports_the_other_payees_it_claims(spending):
+    pay_to(spending, "2026-03-01", -100, "BAKERY", "NL00TEST0000000050")
+    pay_to(spending, "2026-03-01", -100, None, "NL00TEST0000000050")
+    [bakery] = import_beneficiaries(
+        spending,
+        [{"name": "Bakery", "bank_names": ["bakery"], "accounts": ["NL00TEST0000000050", "NL00TEST0000000070"], "categories": ["Groceries"]}],
+    )
+    claimed = {"NL00TEST0000000050": ["kiosk 1", "webshop"], "NL00TEST0000000070": []}
+    assert bakery["account_matches"] == claimed
+    [updated] = update_beneficiaries(spending, [{"id": bakery["id"], "name": "Baker"}])
+    assert (updated["account_matches"], updated["pattern_matches"]) == (claimed, {})
+
+
+def test_a_payee_arriving_later_through_a_linked_account_shows_in_a_search(spending):
+    import_beneficiaries(spending, [{"name": "Processor", "accounts": ["NL00TEST0000000090"], "categories": ["Groceries"]}])
+    [before] = search_beneficiaries(spending, "processor")
+    pay_to(spending, "2026-03-01", -100, "Later Shop", "NL00 TEST 0000 0000 90")
+    [after] = search_beneficiaries(spending, "processor")
+    assert before["account_matches"] == {"NL00TEST0000000090": []}
+    assert after["account_matches"] == {"NL00TEST0000000090": ["later shop"]}
+    assert "pattern_matches" not in after
+
+
+def test_payees_another_beneficiary_wins_are_not_claimed_by_an_account(spending):
+    [_, processor] = import_beneficiaries(
+        spending,
+        [
+            {"name": "Kiosk", "bank_names": ["KIOSK 1"], "categories": ["Groceries"]},
+            {"name": "Processor", "accounts": ["NL00TEST0000000050"], "categories": ["Groceries"]},
+        ],
+    )
+    assert processor["account_matches"] == {"NL00TEST0000000050": ["webshop"]}
