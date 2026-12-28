@@ -268,9 +268,9 @@ def test_a_beneficiarys_categories_are_sorted_ignoring_capitals(database):
 
 def test_payees_with_as_many_payments_are_ordered_by_amount_then_name(categorized):
     add_account(categorized, "main", "NL00TEST0000000001", "J. Doe")
-    for party, cents in [("Cheap", -100), ("Beta", -500), ("Alpha", -500)]:
+    for party, cents in [("Able", -100), ("Beta", -500), ("Alpha", -500)]:
         add_transaction(categorized, "main", "2026-03-01", cents, party)
-    assert [payee["name"] for payee in uncategorized_expenditures(categorized)["payees"]] == ["Alpha", "Beta", "Cheap"]
+    assert [payee["name"] for payee in uncategorized_expenditures(categorized)["payees"]] == ["Alpha", "Beta", "Able"]
 
 
 def test_at_most_three_descriptions_are_given_latest_first_without_repeats(categorized):
@@ -308,6 +308,27 @@ def test_patterns_a_beneficiary_already_has_are_reported_and_not_checked_again(s
     assert updated["pattern_matches"] == {"kiosk *": ["kiosk 1"]}
     [resent] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["kiosk *"]}])
     assert resent["patterns"] == ["kiosk *"]
+
+
+def test_pattern_matches_list_only_the_names_the_beneficiary_wins(spending, kiosk):
+    for name in ("KIOSK NORTH 1", "KIOSK NORTH 2"):
+        pay_to(spending, "2026-03-02", -100, name)
+    [north, single] = import_beneficiaries(
+        spending,
+        [
+            {"name": "Kiosk North", "bank_names": ["NORTH"], "categories": ["Groceries"]},
+            {"name": "Single", "bank_names": ["KIOSK 2"], "categories": ["Groceries"]},
+        ],
+    )
+    update_beneficiaries(spending, [{"id": north["id"], "patterns": ["KIOSK NORTH *"]}])
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK *"]}])
+    assert updated["pattern_matches"] == {"kiosk *": ["kiosk 1"]}
+
+
+def test_a_run_of_stars_counts_as_one(spending, kiosk):
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK ***"]}])
+    assert updated["patterns"] == ["kiosk *"]
+    assert updated["pattern_matches"] == {"kiosk *": ["kiosk 1", "kiosk 2"]}
 
 
 @pytest.mark.parametrize("pattern", ["*", "k*", "KIOSK 1", "WEBSHOP*", " "])

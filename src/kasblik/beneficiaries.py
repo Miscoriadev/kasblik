@@ -57,6 +57,10 @@ def normalized_account(account):
     return "".join(account.split()).upper()
 
 
+def normalized_pattern(pattern):
+    return re.sub(r"\*+", "*", normalized_name(pattern))
+
+
 def pattern_expression(pattern):
     return re.compile(".*".join(map(re.escape, pattern.split("*"))))
 
@@ -187,7 +191,7 @@ def update_beneficiaries(database, beneficiaries):
                 changes["name"] = checked_name(database, beneficiary["name"], label, [], beneficiary_id)
             for kind, field in IDENTIFIER_FIELDS.items():
                 if field in beneficiary:
-                    normalized = normalized_account if kind == "account" else normalized_name
+                    normalized = {"name": normalized_name, "account": normalized_account, "pattern": normalized_pattern}[kind]
                     changes[field] = checked_identifiers(beneficiary[field], f"{label} {field}", normalized)
             if "categories" in beneficiary:
                 changes["categories"] = checked_categories(database, beneficiary["categories"], f"{label} categories")
@@ -229,10 +233,14 @@ def update_beneficiaries(database, beneficiaries):
                     [(beneficiary_id, category) for category in changes["categories"]],
                 )
     saved = read_beneficiaries(database)
+    find = beneficiary_finder(database)
     return [
         {
             **saved[beneficiary_id],
-            "pattern_matches": {pattern: names_matching(pattern, payee_names) for pattern in saved[beneficiary_id]["patterns"]},
+            "pattern_matches": {
+                pattern: [name for name in names_matching(pattern, payee_names) if find(name, None) == beneficiary_id]
+                for pattern in saved[beneficiary_id]["patterns"]
+            },
         }
         for beneficiary_id in updated_ids
     ]
