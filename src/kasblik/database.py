@@ -58,6 +58,25 @@ CREATE TABLE IF NOT EXISTS balances (
     currency TEXT NOT NULL,
     PRIMARY KEY (account_id, date)
 );
+CREATE TABLE IF NOT EXISTS categories (
+    name TEXT PRIMARY KEY COLLATE NOCASE,
+    description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS beneficiaries (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS beneficiary_identifiers (
+    kind TEXT NOT NULL CHECK (kind IN ('name', 'account', 'pattern')),
+    value TEXT NOT NULL,
+    beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id),
+    PRIMARY KEY (kind, value)
+);
+CREATE TABLE IF NOT EXISTS beneficiary_categories (
+    beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id),
+    category_name TEXT NOT NULL COLLATE NOCASE REFERENCES categories(name),
+    PRIMARY KEY (beneficiary_id, category_name)
+);
 """
 
 
