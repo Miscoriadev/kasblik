@@ -91,6 +91,7 @@ def test_import_keeps_several_names_and_accounts(categorized):
         "description_rules": [],
         "categories": ["Groceries"],
         "account_matches": {"NL00TEST0000000011": []},
+        "rule_matches": [],
     }
     assert [category["beneficiaries"] for category in list_categories(categorized)] == [1, 0]
 
@@ -591,3 +592,82 @@ def test_a_refused_description_rule_saves_none_of_the_batch(paywell, rules, mess
         import_beneficiaries(paywell, [first, {**PHOTO_SHOP, "description_rules": rules}])
     assert message in str(refusal.value)
     assert beneficiary_finder(paywell)("PAYWELL", None, "AB12 photo shop 5") is None
+
+
+def test_rule_matches_show_what_a_rule_claims(paywell):
+    pay_to(paywell, "2026-03-04", -500, "PAYWELL", description="EF56 Photo Shop")
+    [photo_shop] = import_beneficiaries(paywell, [PHOTO_SHOP])
+    matches = [{"bank_name": "paywell", "description": "*photo shop*", "payments": 2, "examples": ["EF56 Photo Shop", "AB12 PHOTO\n Shop 5"]}]
+    assert photo_shop["rule_matches"] == matches
+    [updated] = update_beneficiaries(paywell, [{"id": photo_shop["id"], "name": "Photos"}])
+    assert (updated["rule_matches"], updated["description_rules"]) == (matches, photo_shop["description_rules"])
+
+
+def test_rule_matches_leave_out_payments_another_beneficiary_wins(paywell):
+    import_beneficiaries(paywell, [PHOTO_SHOP])
+    shop_rule = {"bank_name": "PAYWELL", "description": "*shop*"}
+    [shops] = import_beneficiaries(paywell, [{"name": "Shops", "description_rules": [shop_rule], "categories": ["Groceries"]}])
+    [match] = shops["rule_matches"]
+    assert (match["payments"], match["examples"]) == (1, ["CD34 Toy Shop"])
+
+
+def test_an_exact_name_can_be_replaced_by_a_description_rule(paywell):
+    [shop] = import_beneficiaries(paywell, [{"name": "Photo Shop", "bank_names": ["PAYWELL"], "categories": ["Groceries"]}])
+    [updated] = update_beneficiaries(paywell, [{"id": shop["id"], "bank_names": [], "description_rules": [PHOTO_RULE]}])
+    assert (updated["bank_names"], len(updated["description_rules"])) == ([], 1)
+    find = beneficiary_finder(paywell)
+    assert find("PAYWELL", None, "photo shop") == shop["id"]
+    assert find("PAYWELL", None, "CD34 Toy Shop") is None
+
+
+def test_a_description_rule_can_move_between_beneficiaries_in_one_call(paywell):
+    photo_shop, other = import_beneficiaries(paywell, [PHOTO_SHOP, {"name": "Other", "bank_names": ["OTHER"], "categories": ["Groceries"]}])
+    update_beneficiaries(
+        paywell,
+        [{"id": other["id"], "description_rules": [PHOTO_RULE]}, {"id": photo_shop["id"], "bank_names": ["PHOTO"], "description_rules": []}],
+    )
+    assert beneficiary_finder(paywell)("PAYWELL", None, "photo shop") == other["id"]
+
+
+def test_a_saved_description_rule_may_be_sent_back_after_its_payments_are_gone(paywell):
+    [photo_shop] = import_beneficiaries(paywell, [PHOTO_SHOP])
+    paywell.execute("DELETE FROM transactions WHERE counterparty = 'PAYWELL'")
+    [resent] = update_beneficiaries(paywell, [{"id": photo_shop["id"], "description_rules": photo_shop["description_rules"]}])
+    assert resent["rule_matches"] == [{"bank_name": "paywell", "description": "*photo shop*", "payments": 0, "examples": []}]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"description_rules": []},
+        {"description_rules": [{**PHOTO_RULE, "description": "*garden*"}]},
+        {"description_rules": [{**PHOTO_RULE, "description": "*toy shop"}]},
+        {"name": "Renamed", "description_rules": "*photo shop*"},
+    ],
+)
+def test_a_refused_rule_update_saves_nothing(paywell, changes):
+    toy_rule = {"bank_name": "PAYWELL", "description": "*toy shop"}
+    photo_shop, toy_shop = import_beneficiaries(
+        paywell, [PHOTO_SHOP, {"name": "Toy Shop", "description_rules": [toy_rule], "categories": ["Groceries"]}]
+    )
+    before = search_beneficiaries(paywell, "shop")
+    with pytest.raises(ValueError, match=r"beneficiaries\[1\]"):
+        update_beneficiaries(paywell, [{"id": toy_shop["id"], "name": "Toys"}, {"id": photo_shop["id"], **changes}])
+    assert len(before) == 2
+    assert search_beneficiaries(paywell, "shop") == before
+
+
+@pytest.mark.parametrize("text", ["PayWell", "photo shop"])
+def test_search_looks_in_description_rules(paywell, text):
+    import_beneficiaries(paywell, [{**PHOTO_SHOP, "name": "Pictures"}])
+    assert [found["name"] for found in search_beneficiaries(paywell, text)] == ["Pictures"]
+
+
+def test_payees_that_only_go_to_rules_are_not_reported_as_claimed(paywell, kiosk):
+    pay_to(paywell, "2026-03-04", -500, "PAYWELL TWO", "NL00TEST0000000081", "Photo Shop")
+    pay_to(paywell, "2026-03-04", -500, "PAYWELL THREE", "NL00TEST0000000081", "Garden")
+    import_beneficiaries(paywell, [{**PHOTO_SHOP, "description_rules": [{**PHOTO_RULE, "bank_name": "PAYWELL TWO"}]}])
+    [by_account] = update_beneficiaries(paywell, [{"id": kiosk["id"], "accounts": ["NL00TEST0000000081"]}])
+    assert by_account["account_matches"] == {"NL00TEST0000000081": ["paywell three"]}
+    [by_pattern] = update_beneficiaries(paywell, [{"id": kiosk["id"], "accounts": [], "patterns": ["PAYWELL T*"]}])
+    assert by_pattern["pattern_matches"] == {"paywell t*": ["paywell three"]}

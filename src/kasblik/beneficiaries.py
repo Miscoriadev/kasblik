@@ -10,7 +10,7 @@ PATTERN_MINIMUM_CHARACTERS = 3
 PATTERN_MINIMUM_NAMES = 2
 NAMELESS_PARTIES = ("", UNKNOWN_PARTY)
 IMPORT_FIELDS = {"name", "bank_names", "accounts", "description_rules", "categories"}
-UPDATE_FIELDS = {"id", "name", "bank_names", "accounts", "patterns", "categories"}
+UPDATE_FIELDS = {"id", "name", "bank_names", "accounts", "patterns", "description_rules", "categories"}
 IDENTIFIER_FIELDS = {"name": "bank_names", "account": "accounts", "pattern": "patterns"}
 
 
@@ -204,21 +204,42 @@ def payee_names_per_account(payments):
 
 def with_account_matches(database, beneficiaries, payments):
     find = beneficiary_finder(database)
-    names = payee_names_per_account(payments)
     return [
         {
             **beneficiary,
             "account_matches": {
-                account: [
-                    name
-                    for name in sorted(names.get(account, ()))
-                    if find(name, None, "") != beneficiary["id"] and find(name, account, "") == beneficiary["id"]
-                ]
+                account: sorted(
+                    {
+                        normalized_name(payment["party"])
+                        for payment in payments
+                        if normalized_account(payment["counterparty_account"] or "") == account
+                        and normalized_name(payment["party"]) not in NAMELESS_PARTIES
+                        and find(payment["party"], None, payment["description"]) != beneficiary["id"]
+                        and find(payment["party"], account, payment["description"]) == beneficiary["id"]
+                    }
+                )
                 for account in beneficiary["accounts"]
             },
         }
         for beneficiary in beneficiaries
     ]
+
+
+def with_rule_matches(beneficiaries, payments, find):
+    newest_first = sorted(payments, key=lambda payment: payment["date"], reverse=True)
+    matched = []
+    for beneficiary in beneficiaries:
+        rule_matches = []
+        for rule in beneficiary["description_rules"]:
+            descriptions = [
+                payment["description"]
+                for payment in rule_payments(rule, newest_first)
+                if find(payment["party"], payment["counterparty_account"], payment["description"]) == beneficiary["id"]
+            ]
+            examples = list(dict.fromkeys(descriptions))[:DESCRIPTIONS_PER_PAYEE]
+            rule_matches.append({**rule, "payments": len(descriptions), "examples": examples})
+        matched.append({**beneficiary, "rule_matches": rule_matches})
+    return matched
 
 
 def import_beneficiaries(database, beneficiaries):
@@ -254,7 +275,8 @@ def import_beneficiaries(database, beneficiaries):
             )
             imported_ids.append(beneficiary_id)
     saved = read_beneficiaries(database)
-    return with_account_matches(database, [saved[beneficiary_id] for beneficiary_id in imported_ids], payments)
+    imported = with_rule_matches([saved[beneficiary_id] for beneficiary_id in imported_ids], payments, beneficiary_finder(database))
+    return with_account_matches(database, imported, payments)
 
 
 def update_beneficiaries(database, beneficiaries):
@@ -285,10 +307,12 @@ def update_beneficiaries(database, beneficiaries):
                 if field in beneficiary:
                     normalized = {"name": normalized_name, "account": normalized_account, "pattern": normalized_pattern}[kind]
                     changes[field] = checked_identifiers(beneficiary[field], f"{label} {field}", normalized)
+            if "description_rules" in beneficiary:
+                changes["description_rules"] = checked_rules(beneficiary["description_rules"], f"{label} description_rules")
             if "categories" in beneficiary:
                 changes["categories"] = checked_categories(database, beneficiary["categories"], f"{label} categories")
-            if not any({**stored[beneficiary_id], **changes}[field] for field in IDENTIFIER_FIELDS.values()):
-                raise ValueError(f"{label} needs at least one bank name, account or pattern")
+            if not any({**stored[beneficiary_id], **changes}[field] for field in [*IDENTIFIER_FIELDS.values(), "description_rules"]):
+                raise ValueError(f"{label} needs at least one bank name, account, pattern or description rule")
             updated_ids.append(beneficiary_id)
             updates.append((label, beneficiary_id, changes))
         payments = expenditures(database)
@@ -299,6 +323,8 @@ def update_beneficiaries(database, beneficiaries):
                     database.execute(
                         "DELETE FROM beneficiary_identifiers WHERE beneficiary_id = ? AND kind = ?", (beneficiary_id, kind)
                     )
+            if "description_rules" in changes:
+                database.execute("DELETE FROM beneficiary_description_rules WHERE beneficiary_id = ?", (beneficiary_id,))
         for label, beneficiary_id, changes in updates:
             if "name" in changes:
                 name = checked_name(database, changes["name"], label, updated_ids, beneficiary_id)
@@ -317,6 +343,9 @@ def update_beneficiaries(database, beneficiaries):
                     )
             for kind, field in IDENTIFIER_FIELDS.items():
                 add_identifiers(database, beneficiary_id, kind, changes.get(field, []), label, [])
+            rules = changes.get("description_rules", [])
+            refuse_rules_without_payments([rule for rule in rules if rule not in stored[beneficiary_id]["description_rules"]], payments, label)
+            add_rules(database, beneficiary_id, rules, label, [])
             if "categories" in changes:
                 database.execute("DELETE FROM beneficiary_categories WHERE beneficiary_id = ?", (beneficiary_id,))
                 database.executemany(
@@ -329,13 +358,20 @@ def update_beneficiaries(database, beneficiaries):
         {
             **saved[beneficiary_id],
             "pattern_matches": {
-                pattern: [name for name in names_matching(pattern, payee_names) if find(name, None, "") == beneficiary_id]
+                pattern: names_matching(
+                    pattern,
+                    {
+                        normalized_name(payment["party"])
+                        for payment in payments
+                        if find(payment["party"], None, payment["description"]) == beneficiary_id
+                    },
+                )
                 for pattern in saved[beneficiary_id]["patterns"]
             },
         }
         for beneficiary_id in updated_ids
     ]
-    return with_account_matches(database, updated, payments)
+    return with_account_matches(database, with_rule_matches(updated, payments, find), payments)
 
 
 def search_beneficiaries(database, text):
@@ -345,7 +381,12 @@ def search_beneficiaries(database, text):
         for beneficiary in read_beneficiaries(database).values()
         if any(
             normalized_name(text) in normalized_name(name)
-            for name in [beneficiary["name"], *beneficiary["bank_names"], *beneficiary["patterns"]]
+            for name in [
+                beneficiary["name"],
+                *beneficiary["bank_names"],
+                *beneficiary["patterns"],
+                *(value for rule in beneficiary["description_rules"] for value in rule.values()),
+            ]
         )
         or any(map(str.isdigit, text)) and any(normalized_account(text) in account for account in beneficiary["accounts"])
     ]
