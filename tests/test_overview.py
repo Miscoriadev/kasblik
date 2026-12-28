@@ -102,6 +102,18 @@ def test_fixed_costs_spread_longer_periods_and_leave_out_investments_and_savings
     assert [(payment["name"], payment["cents"]) for payment in fixed_costs["payments"]] == [("Landlord", -100000), ("Insurer", -1000)]
 
 
+def test_subscriptions_through_one_payment_company_are_told_apart_by_description(bank):
+    for month in range(1, 8):
+        add_transaction(bank, "main", f"2026-{month:02}-01", -1100, "PAYWELL", description=f"AB{month} Music Stream")
+        add_transaction(bank, "main", f"2026-{month:02}-02", -500, "PAYWELL", description=f"CD{month} Photo Cloud")
+    create_categories(bank, [{"name": "Subscriptions", "description": "Made-up subscriptions"}])
+    rule = {"bank_name": "PAYWELL", "description": "*music stream"}
+    import_beneficiaries(bank, [{"name": "Music Stream", "description_rules": [rule], "categories": ["Subscriptions"]}])
+    result = overview(bank, TODAY)
+    assert [(payment["name"], payment["cents"]) for payment in result["fixed_costs"]["payments"]] == [("Music Stream", -1100), ("PAYWELL", -500)]
+    assert category_cents(result) == {"Subscriptions": -550, None: -250}
+
+
 def test_payments_to_the_household_are_not_expenses(database):
     add_account(database, "joint", "NL00TEST0000000001", "J. Doe,A. Doe")
     add_transaction(database, "joint", "2025-01-01", -100, "Old shop")

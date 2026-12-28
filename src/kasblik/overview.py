@@ -56,7 +56,7 @@ def group_by_payee(payments, find, beneficiaries):
     payees = {}
     for payment in payments:
         name = normalized_name(payment["party"])
-        beneficiary = beneficiaries.get(find(payment["party"], payment["counterparty_account"]))
+        beneficiary = beneficiaries.get(find(payment["party"], payment["counterparty_account"], payment["description"]))
         if beneficiary:
             key, label, categories = beneficiary["id"], beneficiary["name"], beneficiary["categories"]
         elif name in NAMELESS_PARTIES:
@@ -109,14 +109,18 @@ def income(payees, months):
 
 
 def fixed_costs(payments, find, beneficiaries, today):
-    costs = [{**payment, "line": None} for payment in payments if payment["cents"] < 0 and not is_bill(payment)]
+    costs_per_beneficiary = {}
+    for payment in payments:
+        if payment["cents"] < 0 and not is_bill(payment):
+            beneficiary_id = find(payment["party"], None, payment["description"])
+            costs_per_beneficiary.setdefault(beneficiary_id, []).append({**payment, "line": None})
     monthly = []
-    for payment in find_recurring(costs, today, True):
-        if payment["is_active"]:
-            per_month = WEEKS_PER_MONTH / payment["weeks"] if payment["weeks"] else 1 / payment["months"]
-            beneficiary = beneficiaries.get(find(payment["party"], None))
-            name = beneficiary["name"] if beneficiary else payment["party"]
-            monthly.append({"name": name, "period": payment["period"], "cents": round(payment["cents"] * per_month)})
+    for beneficiary_id, costs in costs_per_beneficiary.items():
+        for payment in find_recurring(costs, today, True):
+            if payment["is_active"]:
+                per_month = WEEKS_PER_MONTH / payment["weeks"] if payment["weeks"] else 1 / payment["months"]
+                name = beneficiaries[beneficiary_id]["name"] if beneficiary_id else payment["party"]
+                monthly.append({"name": name, "period": payment["period"], "cents": round(payment["cents"] * per_month)})
     return {"cents": sum(payment["cents"] for payment in monthly), "payments": sorted(monthly, key=lambda payment: payment["cents"])}
 
 

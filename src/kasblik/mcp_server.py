@@ -291,6 +291,7 @@ TOOLS = {
         "Call list_categories at least once before labelling. Link exact bank_names first; only when a payee's name keeps changing, "
         "add a pattern, where * stands for any text. A new pattern needs at least 3 letters or digits and must cover at least 2 payee names "
         "already in the data. Use description_rules when one payee name covers several shops; they go before bank_names. "
+        "If the payee is a payment company, also remove its name from bank_names; otherwise every other purchase through it keeps this label. "
         "Check rule_matches, pattern_matches and account_matches in the reply. Saves everything or nothing.",
         entries_schema("beneficiaries", {"id": {"type": "integer"}, **BENEFICIARY_PROPERTIES, "patterns": TEXT_LIST_SCHEMA}, ["id"]),
         update_beneficiaries,

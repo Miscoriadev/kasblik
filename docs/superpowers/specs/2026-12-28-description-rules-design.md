@@ -1,6 +1,6 @@
 # Beneficiaries recognised by a payment's description
 
-Status: approach approved on 2026-12-28, document awaiting review
+Status: approved on 2026-12-28
 
 Extends `2026-12-28-beneficiaries-and-categories-design.md`. What that document says still holds,
 except where this one changes it.
@@ -21,7 +21,6 @@ happens when one company name covers two things, such as a subscription and sepa
 
 - Matching on the description without the payee name.
 - Rules on amounts or dates, and labels on single payments.
-- The overview dashboard, which isn't merged yet; see "Overview dashboard" below.
 - Any effect on the forecast or the budget.
 
 ## Approaches
@@ -87,12 +86,12 @@ A new table `beneficiary_description_rules` with `bank_name`, `description` and
 its three kinds, and changing that would mean rebuilding it in every database. A new table is
 simply added the next time Kasblik opens an existing database.
 
-## Overview dashboard
+## Overview page
 
-The dashboard uses the matching function too and has to pass the description. Its expenses per
-payee have it at hand. Its fixed costs don't: they're grouped by payee name, so two subscriptions
-through one payment company end up in one group. Whoever merges second makes this change; the
-dashboard's own tests fail until then.
+The overview page uses the matching function too. Its expenses pass each payment's description. Its
+fixed costs are detected per payee name, so payments are first split by beneficiary; two
+subscriptions through one payment company then show up separately, under their own names. Without
+description rules its numbers don't change.
 
 ## After merging
 

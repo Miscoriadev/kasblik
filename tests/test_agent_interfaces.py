@@ -136,3 +136,7 @@ def test_mcp_explains_description_rules():
         assert rules["items"]["required"] == ["bank_name", "description"]
         assert "rule_matches" in description
     assert "description_rules" in TOOLS["list_uncategorized_expenditures"][0]
+
+
+def test_mcp_tells_the_agent_to_unlink_a_payment_company():
+    assert "remove its name from bank_names" in TOOLS["update_beneficiaries"][0]
