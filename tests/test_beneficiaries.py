@@ -505,3 +505,10 @@ def test_a_holder_without_latin_letters_hides_nothing(categorized, holders):
 def test_search_looks_in_accounts_only_for_text_with_a_digit(categorized):
     import_beneficiaries(categorized, [MARKET])
     assert search_beneficiaries(categorized, "TEST") == []
+
+
+def test_renaming_to_a_taken_name_in_an_update_gives_no_import_advice(spending, kiosk):
+    [other] = import_beneficiaries(spending, [{"name": "Other", "bank_names": ["OTHER"], "categories": ["Groceries"]}])
+    with pytest.raises(ValueError) as refusal:
+        update_beneficiaries(spending, [{"id": other["id"], "categories": ["Transport"]}, {"id": kiosk["id"], "name": "other"}])
+    assert str(refusal.value) == f"beneficiaries[1]: Other already exists (id {other['id']})"

@@ -79,9 +79,8 @@ def checked_name(database, value, label, batch_ids, own_id=None):
     for beneficiary in database.execute("SELECT id, name FROM beneficiaries"):
         if beneficiary["id"] != own_id and normalized_name(beneficiary["name"]) == normalized_name(name):
             refuse_repeat_within_batch(label, "name", name, beneficiary["id"], batch_ids)
-            raise ValueError(
-                f"{label}: {beneficiary['name']} already exists (id {beneficiary['id']}); use update_beneficiaries to change it"
-            )
+            advice = "; use update_beneficiaries to change it" if own_id is None else ""
+            raise ValueError(f"{label}: {beneficiary['name']} already exists (id {beneficiary['id']}){advice}")
     return name
 
 
