@@ -500,3 +500,8 @@ def test_a_holder_without_latin_letters_hides_nothing(categorized, holders):
     for party in ["Kiosk", "Пекарня", "A. Doe"]:
         pay_to(categorized, "2026-03-01", -100, party)
     assert {payee["name"] for payee in uncategorized_expenditures(categorized)["payees"]} == {"Kiosk", "Пекарня"}
+
+
+def test_search_looks_in_accounts_only_for_text_with_a_digit(categorized):
+    import_beneficiaries(categorized, [MARKET])
+    assert search_beneficiaries(categorized, "TEST") == []

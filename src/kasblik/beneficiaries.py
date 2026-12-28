@@ -285,7 +285,7 @@ def search_beneficiaries(database, text):
             normalized_name(text) in normalized_name(name)
             for name in [beneficiary["name"], *beneficiary["bank_names"], *beneficiary["patterns"]]
         )
-        or any(normalized_account(text) in account for account in beneficiary["accounts"])
+        or any(map(str.isdigit, text)) and any(normalized_account(text) in account for account in beneficiary["accounts"])
     ]
     matches.sort(key=lambda beneficiary: beneficiary["name"].lower())
     return with_account_matches(database, matches, expenditures(database))
