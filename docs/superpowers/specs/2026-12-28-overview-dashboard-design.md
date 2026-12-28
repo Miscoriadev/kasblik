@@ -22,6 +22,7 @@ shorter. The running month is left out.
 | Trading 212 growth | Return on the whole account over 12 months; deposits don't count as growth |
 | Expenses per category | Payees that cost money on balance, so refunds are subtracted |
 | Beneficiaries | The same payees by monthly cost, filtered on any of the chosen categories |
+| Payments | Every payment to the selected beneficiary by date, over all time, 3 years, 1 year or 3 months |
 
 - **Several categories:** a beneficiary counts fully in each of its categories, so a bar always
   equals the list filtered on it. Bars can add up to more than the total, which is shown.
@@ -37,4 +38,5 @@ shorter. The running month is left out.
 - `overview.py`: every calculation. Reuses the cleaned cash flows, recurring detection,
   beneficiary lookup and account balances, not the forecast model.
 - `GET /api/overview`: the whole page in one answer. Filtering happens in the page.
+- `GET /api/overview/payments?payee=ID`: one payee's full history, with an id from the overview.
 - `dashboard/overview/`: the page at `/overview/`, sharing the theme and number formatting.

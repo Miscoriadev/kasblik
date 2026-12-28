@@ -58,12 +58,12 @@ def group_by_payee(payments, find, beneficiaries):
         name = normalized_name(payment["party"])
         beneficiary = beneficiaries.get(find(payment["party"], payment["counterparty_account"], payment["description"]))
         if beneficiary:
-            key, label, categories = beneficiary["id"], beneficiary["name"], beneficiary["categories"]
+            payee_id, label, categories = f"beneficiary:{beneficiary['id']}", beneficiary["name"], beneficiary["categories"]
         elif name in NAMELESS_PARTIES:
-            key, label, categories = ("", payment["cents"] < 0), NAMELESS_LABEL, []
+            payee_id, label, categories = "nameless:out" if payment["cents"] < 0 else "nameless:in", NAMELESS_LABEL, []
         else:
-            key, label, categories = name, payment["party"], []
-        payee = payees.setdefault(key, {"name": label, "categories": categories, "payments": []})
+            payee_id, label, categories = f"name:{name}", payment["party"], []
+        payee = payees.setdefault(payee_id, {"id": payee_id, "name": label, "categories": categories, "payments": []})
         payee["payments"].append(payment)
     for payee in payees.values():
         payee["cents"] = sum(payment["cents"] for payment in payee["payments"])
@@ -222,6 +222,23 @@ def overview(database, today):
         "trading212": trading212_growth(database, today),
         "expenses": expenses(database, paid, month_count),
         "beneficiaries": [
-            {"name": payee["name"], "categories": payee["categories"], "cents": round(payee["cents"] / month_count)} for payee in paid
+            {"id": payee["id"], "name": payee["name"], "categories": payee["categories"], "cents": round(payee["cents"] / month_count)} for payee in paid
+        ],
+    }
+
+
+def payee_payments(database, payee_id, today):
+    payments = load_payments(database)
+    payees = group_by_payee(payments, beneficiary_finder(database), read_beneficiaries(database))
+    payee = next((payee for payee in payees if payee["id"] == payee_id), None)
+    if payee is None:
+        raise ValueError("unknown payee")
+    return {
+        "name": payee["name"],
+        "from": min(payment["date"] for payment in payments).isoformat(),
+        "to": today.isoformat(),
+        "payments": [
+            {"date": payment["date"].isoformat(), "cents": payment["cents"], "party": payment["party"]}
+            for payment in sorted(payee["payments"], key=lambda payment: payment["date"])
         ],
     }

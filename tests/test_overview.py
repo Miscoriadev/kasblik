@@ -5,7 +5,7 @@ import pytest
 
 from conftest import add_account, add_transaction
 from kasblik.beneficiaries import create_categories, import_beneficiaries
-from kasblik.overview import overview
+from kasblik.overview import overview, payee_payments
 
 TODAY = date(2026, 7, 15)
 
@@ -59,7 +59,7 @@ def test_refunds_lower_expenses_and_are_not_income(bank):
     result = overview(bank, TODAY)
     assert result["income"]["average"] == 0
     assert result["expenses"]["cents"] == -2000
-    assert result["beneficiaries"] == [{"name": "Webshop", "categories": [], "cents": -2000}]
+    assert result["beneficiaries"] == [{"id": "name:webshop", "name": "Webshop", "categories": [], "cents": -2000}]
 
 
 def test_beneficiary_counts_fully_in_each_category_but_once_in_the_total(bank):
@@ -71,8 +71,8 @@ def test_beneficiary_counts_fully_in_each_category_but_once_in_the_total(bank):
     assert category_cents(result) == {"Groceries": -2000, "Home": -2000, None: -100}
     assert result["expenses"]["cents"] == -2100
     assert result["beneficiaries"] == [
-        {"name": "Shop", "categories": ["Groceries", "Home"], "cents": -2000},
-        {"name": "Kiosk", "categories": [], "cents": -100},
+        {"id": "beneficiary:1", "name": "Shop", "categories": ["Groceries", "Home"], "cents": -2000},
+        {"id": "name:kiosk", "name": "Kiosk", "categories": [], "cents": -100},
     ]
 
 
@@ -168,6 +168,32 @@ def test_growth_of_a_younger_account_starts_at_its_first_deposit(bank):
     invest(bank, 110000, [("2026-01-15", 100000)], [])
     growth = overview(bank, TODAY)["trading212"]
     assert (growth["since"], growth["growth"]) == ("2026-01-15", pytest.approx(0.10))
+
+
+def test_payee_payments_cover_all_history_under_every_bank_name(bank):
+    add_transaction(bank, "main", "2026-07-10", -700, "Shop 456")
+    add_transaction(bank, "main", "2025-02-01", -500, "SHOP 123")
+    add_transaction(bank, "main", "2026-04-01", 200, "Shop 456")
+    add_transaction(bank, "main", "2026-05-01", -300, "Shop 456")
+    add_transaction(bank, "main", "2026-04-01", -900, "Kiosk")
+    label(bank, "Shop", ["shop 123", "shop 456"], "Groceries")
+    [shop] = [payee for payee in overview(bank, TODAY)["beneficiaries"] if payee["name"] == "Shop"]
+    assert payee_payments(bank, shop["id"], TODAY) == {
+        "name": "Shop",
+        "from": "2025-01-01",
+        "to": "2026-07-15",
+        "payments": [
+            {"date": "2025-02-01", "cents": -500, "party": "SHOP 123"},
+            {"date": "2026-04-01", "cents": 200, "party": "Shop 456"},
+            {"date": "2026-05-01", "cents": -300, "party": "Shop 456"},
+            {"date": "2026-07-10", "cents": -700, "party": "Shop 456"},
+        ],
+    }
+
+
+def test_payments_of_an_unknown_payee_are_refused(bank):
+    with pytest.raises(ValueError, match="unknown payee"):
+        payee_payments(bank, "name:nobody", TODAY)
 
 
 def test_empty_database_has_an_overview(database):

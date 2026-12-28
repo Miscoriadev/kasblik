@@ -1,13 +1,24 @@
 import { formatDate, formatMoney, formatMonth, formatNumber, formatWholeMoney, setRegion } from "../lib/format.js";
+import "./payments-chart.js";
+import { inRange, rangeStart } from "./payment-range.js";
 
 const UNCATEGORIZED = "Not categorised";
 const FIRST_BENEFICIARIES = 40;
 const PAYERS_SHOWN = 3;
+const PAYMENT_RANGES = [
+  { label: "All time", months: null },
+  { label: "3 years", months: 36 },
+  { label: "1 year", months: 12 },
+  { label: "3 months", months: 3 },
+];
 const GROUP_COLORS = { Cash: "series-1", Investments: "series-2" };
 
 const chosenCategories = new Set();
 let isShowingAll = false;
 let data;
+let selectedPayee = null;
+let payeePayments = null;
+let paymentMonths = null;
 
 function element(tag, properties, ...children) {
   const node = Object.assign(document.createElement(tag), properties);
@@ -192,14 +203,120 @@ function showChoice() {
   const shown = isShowingAll ? matching : matching.slice(0, FIRST_BENEFICIARIES);
   fill(
     "beneficiaries",
-    ...shown.map(({ name, categories, cents }) =>
-      element("tr", {}, element("th", { scope: "row", textContent: name }), element("td", { textContent: categories.join(", ") || UNCATEGORIZED, className: categories.length ? "" : "muted" }), element("td", { textContent: formatMoney(-cents) })),
-    ),
+    ...shown.map(({ id, name, categories, cents }) => {
+      const select = element("button", { type: "button", className: "payee", textContent: name });
+      const row = element(
+        "tr",
+        {},
+        element("th", { scope: "row" }, select),
+        element("td", { textContent: categories.join(", ") || UNCATEGORIZED, className: categories.length ? "" : "muted" }),
+        element("td", { textContent: formatMoney(-cents) }),
+      );
+      row.dataset.payee = id;
+      row.addEventListener("click", () => selectPayee(id === selectedPayee ? null : id));
+      return row;
+    }),
   );
+  markSelectedPayee();
   const showAll = document.getElementById("show-all");
   showAll.hidden = shown.length === matching.length;
   showAll.textContent = `Show all ${formatNumber(matching.length)}`;
 }
+
+function markSelectedPayee() {
+  for (const row of document.querySelectorAll("[data-payee]")) {
+    const isSelected = row.dataset.payee === selectedPayee;
+    row.classList.toggle("selected", isSelected);
+    row.querySelector(".payee").setAttribute("aria-pressed", isSelected);
+  }
+}
+
+async function selectPayee(id) {
+  selectedPayee = id;
+  markSelectedPayee();
+  if (id === null) {
+    document.getElementById("payments").hidden = true;
+    return;
+  }
+  let answer = null;
+  let problem = "";
+  try {
+    const response = await fetch(`../api/overview/payments?${new URLSearchParams({ payee: id })}`);
+    if (!response.ok) {
+      throw new Error(`the server answered ${response.status}`);
+    }
+    answer = await response.json();
+  } catch (error) {
+    problem = `The payments didn't load: ${error.message}. Restart Kasblik after an update, then reload this page.`;
+  }
+  if (selectedPayee !== id) {
+    return;
+  }
+  payeePayments = answer;
+  document.getElementById("payments").hidden = false;
+  document.getElementById("payments-heading").textContent = answer?.name ?? data.beneficiaries.find((beneficiary) => beneficiary.id === id).name;
+  document.getElementById("payments-summary").textContent = problem;
+  showPayments();
+  document.querySelector("tr.selected")?.scrollIntoView({ block: "nearest" });
+}
+
+function showPayments() {
+  for (const button of document.querySelectorAll("#payments-range button")) {
+    button.setAttribute("aria-pressed", button.value === String(paymentMonths));
+  }
+  const isTable = document.getElementById("payments-table-toggle").getAttribute("aria-pressed") === "true";
+  document.getElementById("payments-chart").hidden = isTable || !payeePayments;
+  document.getElementById("payments-table").hidden = !isTable || !payeePayments;
+  if (!payeePayments) {
+    return;
+  }
+  const from = rangeStart(payeePayments.from, payeePayments.to, paymentMonths);
+  const payments = inRange(payeePayments.payments, from);
+  const paid = payments.filter((payment) => payment.cents < 0);
+  const refunds = payments.filter((payment) => payment.cents > 0);
+  const total = (rows) => Math.abs(rows.reduce((sum, payment) => sum + payment.cents, 0));
+  const parts = [`${plural(paid.length, "payment", "payments")}, ${formatMoney(total(paid))} since ${formatDate(from)}`];
+  if (refunds.length) {
+    parts.push(`${formatMoney(total(refunds))} received back`);
+  }
+  document.getElementById("payments-summary").textContent = parts.join("; ");
+  document.getElementById("payments-chart").data = { from, to: payeePayments.to, payments };
+  fill(
+    "payments-rows",
+    ...payments.toReversed().map(({ date, party, cents }) =>
+      element(
+        "tr",
+        {},
+        element("td", { textContent: formatDate(date) }),
+        element("td", { textContent: party }),
+        element("td", { textContent: cents < 0 ? formatMoney(-cents) : `${formatMoney(cents)} back` }),
+      ),
+    ),
+  );
+}
+
+fill(
+  "payments-range",
+  ...PAYMENT_RANGES.map(({ label, months }) => {
+    const button = element("button", { type: "button", value: String(months), textContent: label });
+    button.addEventListener("click", () => {
+      paymentMonths = months;
+      showPayments();
+    });
+    return button;
+  }),
+);
+
+document.getElementById("payments-table-toggle").addEventListener("click", ({ currentTarget }) => {
+  currentTarget.setAttribute("aria-pressed", currentTarget.getAttribute("aria-pressed") !== "true");
+  showPayments();
+});
+
+document.getElementById("payments-close").addEventListener("click", () => {
+  const row = document.querySelector("tr.selected .payee");
+  selectPayee(null);
+  row?.focus();
+});
 
 document.getElementById("show-all").addEventListener("click", () => {
   isShowingAll = true;

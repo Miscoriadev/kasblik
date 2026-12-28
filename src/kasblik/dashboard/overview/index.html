@@ -53,6 +53,33 @@
           </section>
         </div>
       </div>
+
+      <section class="card payments" id="payments" aria-labelledby="payments-heading" hidden>
+        <header>
+          <div>
+            <h2 id="payments-heading"></h2>
+            <p class="secondary" id="payments-summary" aria-live="polite"></p>
+          </div>
+          <div class="payments-controls">
+            <div class="ranges" id="payments-range" role="group" aria-label="Period"></div>
+            <button type="button" class="link" id="payments-table-toggle" aria-pressed="false">Table</button>
+            <button type="button" class="link" id="payments-close">Close</button>
+          </div>
+        </header>
+        <payments-chart id="payments-chart"></payments-chart>
+        <div class="payments-table" id="payments-table" tabindex="0" role="region" aria-label="Payments table" hidden>
+          <table class="beneficiaries">
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Name at the bank</th>
+                <th scope="col">Amount</th>
+              </tr>
+            </thead>
+            <tbody id="payments-rows"></tbody>
+          </table>
+        </div>
+      </section>
     </main>
   </body>
 </html>

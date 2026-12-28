@@ -132,6 +132,7 @@ A second page at `http://localhost:8770/overview/` shows where you stand instead
 ahead: net worth, average and last income, fixed costs, a year of Trading 212 growth, average
 monthly expenses per category, and who gets your money, filtered by category. Averages cover
 the last 12 full months. A beneficiary with several categories counts fully in each.
+Select a beneficiary to see every payment to it by date, for all time, 3 years, 1 year or 3 months.
 
 ## How the forecast works
 

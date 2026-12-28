@@ -3,6 +3,7 @@ import http.server
 import json
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pytest
@@ -50,6 +51,12 @@ def test_api_answers(base_url, path, keys):
     assert keys <= set(json.loads(body))
 
 
+def test_payments_of_every_listed_payee_answer(base_url):
+    for payee in json.loads(request(base_url + "/api/overview")[1])["beneficiaries"]:
+        status, body = request(f"{base_url}/api/overview/payments?{urllib.parse.urlencode({'payee': payee['id']})}")
+        assert (status, json.loads(body)["name"]) == (200, payee["name"])
+
+
 def test_timeline_answers(base_url):
     status, body = request(base_url + "/api/timeline?from=2026-01-01&to=2026-03-31&granularity=month")
     assert status == 200
@@ -62,6 +69,8 @@ def test_timeline_answers(base_url):
     "/api/timeline?from=2026-01-01&to=2026-02-01&granularity=year",
     "/api/what-if?deposit=-1",
     "/api/budget-line?index=99",
+    "/api/overview/payments",
+    "/api/overview/payments?payee=name:nobody",
 ])
 def test_bad_requests_are_refused(base_url, path):
     assert request(base_url + path)[0] == 400
