@@ -459,3 +459,27 @@ def test_payees_another_beneficiary_wins_are_not_claimed_by_an_account(spending)
         ],
     )
     assert processor["account_matches"] == {"NL00TEST0000000050": ["webshop"]}
+
+
+def test_payments_without_a_name_are_only_found_by_account(spending):
+    [kiosk, parking] = import_beneficiaries(
+        spending,
+        [
+            {"name": "Kiosk", "bank_names": ["KIOSK 1"], "categories": ["Groceries"]},
+            {"name": "Parking", "accounts": ["NL00TEST0000000060"], "categories": ["Transport"]},
+        ],
+    )
+    spending.execute("INSERT INTO beneficiary_identifiers (kind, value, beneficiary_id) VALUES ('name', 'unknown', ?)", (kiosk["id"],))
+    find = beneficiary_finder(spending)
+    assert find("unknown", None) is None
+    assert find("unknown", "NL00TEST0000000060") == parking["id"]
+
+
+@pytest.mark.parametrize("save", [import_beneficiaries, update_beneficiaries])
+def test_unknown_is_refused_as_a_bank_name(spending, kiosk, save):
+    entry = {"bank_names": ["Unknown"]}
+    entry |= {"id": kiosk["id"]} if save is update_beneficiaries else {"name": "Nameless", "categories": ["Groceries"]}
+    with pytest.raises(ValueError) as refusal:
+        save(spending, [entry])
+    assert str(refusal.value) == 'beneficiaries[0]: "unknown" is not a name; payments without a name can only be linked by account'
+    assert search_beneficiaries(spending, "nown") == []

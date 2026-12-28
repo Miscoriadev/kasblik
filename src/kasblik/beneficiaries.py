@@ -106,6 +106,8 @@ def checked_categories(database, values, label):
 
 def add_identifiers(database, beneficiary_id, kind, values, label, batch_ids):
     for value in values:
+        if kind == "name" and value in NAMELESS_PARTIES:
+            raise ValueError(f'{label}: "{value}" is not a name; payments without a name can only be linked by account')
         owner = database.execute(
             "SELECT id, name FROM beneficiaries JOIN beneficiary_identifiers ON beneficiary_id = id "
             "WHERE kind = ? AND value = ?",
@@ -303,9 +305,11 @@ def beneficiary_finder(database):
 
     def find(party, account):
         payee_name = normalized_name(party)
-        found = owners.get(("name", payee_name))
-        if found is None and payee_name not in NAMELESS_PARTIES:
-            found = next((beneficiary_id for expression, beneficiary_id in expressions if expression.fullmatch(payee_name)), None)
+        found = None
+        if payee_name not in NAMELESS_PARTIES:
+            found = owners.get(("name", payee_name)) or next(
+                (beneficiary_id for expression, beneficiary_id in expressions if expression.fullmatch(payee_name)), None
+            )
         if found is None and account:
             return owners.get(("account", normalized_account(account)))
         return found
