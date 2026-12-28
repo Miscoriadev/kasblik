@@ -9,7 +9,7 @@ DESCRIPTIONS_PER_PAYEE = 3
 PATTERN_MINIMUM_CHARACTERS = 3
 PATTERN_MINIMUM_NAMES = 2
 NAMELESS_PARTIES = ("", UNKNOWN_PARTY)
-IMPORT_FIELDS = {"name", "bank_names", "accounts", "categories"}
+IMPORT_FIELDS = {"name", "bank_names", "accounts", "description_rules", "categories"}
 UPDATE_FIELDS = {"id", "name", "bank_names", "accounts", "patterns", "categories"}
 IDENTIFIER_FIELDS = {"name": "bank_names", "account": "accounts", "pattern": "patterns"}
 
@@ -69,6 +69,11 @@ def names_matching(pattern, names):
     return sorted(filter(pattern_expression(pattern).fullmatch, names))
 
 
+def refuse_missing_name(label, bank_name):
+    if bank_name in NAMELESS_PARTIES:
+        raise ValueError(f'{label}: "{bank_name}" is not a name; payments without a name can only be linked by account')
+
+
 def refuse_repeat_within_batch(label, kind, value, owner_id, batch_ids):
     if owner_id in batch_ids:
         raise ValueError(f'{label}: {kind} "{value}" is already used by beneficiaries[{batch_ids.index(owner_id)}]')
@@ -90,6 +95,40 @@ def checked_identifiers(values, label, normalized):
     return sorted({normalized(checked_text(value, f"{label} entry")) for value in values})
 
 
+def checked_rules(values, label):
+    if not isinstance(values, list):
+        raise ValueError(f"{label} must be a list")
+    rules = set()
+    for value in values:
+        if not isinstance(value, dict) or set(value) != {"bank_name", "description"}:
+            raise ValueError(f"{label} entries need a bank_name and a description, and nothing else")
+        bank_name = normalized_name(checked_text(value["bank_name"], f"{label} bank_name"))
+        description = normalized_pattern(checked_text(value["description"], f"{label} description"))
+        refuse_missing_name(label, bank_name)
+        if sum(map(str.isalnum, description)) < PATTERN_MINIMUM_CHARACTERS:
+            raise ValueError(f'{label}: description "{description}" needs at least {PATTERN_MINIMUM_CHARACTERS} letters or digits')
+        rules.add((bank_name, description))
+    return [{"bank_name": bank_name, "description": description} for bank_name, description in sorted(rules)]
+
+
+def rule_payments(rule, payments):
+    expression = pattern_expression(rule["description"])
+    return [
+        payment
+        for payment in payments
+        if normalized_name(payment["party"]) == rule["bank_name"] and expression.fullmatch(normalized_name(payment["description"]))
+    ]
+
+
+def refuse_rules_without_payments(rules, payments, label):
+    for rule in rules:
+        if not rule_payments(rule, payments):
+            raise ValueError(
+                f'{label}: description "{rule["description"]}" matches no payment to "{rule["bank_name"]}"; '
+                "put * around text that is only part of the description"
+            )
+
+
 def checked_categories(database, values, label):
     if not isinstance(values, list) or not values:
         raise ValueError(f"{label} needs a list with at least one category")
@@ -105,8 +144,8 @@ def checked_categories(database, values, label):
 
 def add_identifiers(database, beneficiary_id, kind, values, label, batch_ids):
     for value in values:
-        if kind == "name" and value in NAMELESS_PARTIES:
-            raise ValueError(f'{label}: "{value}" is not a name; payments without a name can only be linked by account')
+        if kind == "name":
+            refuse_missing_name(label, value)
         owner = database.execute(
             "SELECT id, name FROM beneficiaries JOIN beneficiary_identifiers ON beneficiary_id = id "
             "WHERE kind = ? AND value = ?",
@@ -121,13 +160,33 @@ def add_identifiers(database, beneficiary_id, kind, values, label, batch_ids):
         )
 
 
+def add_rules(database, beneficiary_id, rules, label, batch_ids):
+    for rule in rules:
+        owner = database.execute(
+            "SELECT id, name FROM beneficiaries JOIN beneficiary_description_rules ON beneficiary_id = id "
+            "WHERE bank_name = :bank_name AND description = :description",
+            rule,
+        ).fetchone()
+        if owner:
+            refuse_repeat_within_batch(label, "description", rule["description"], owner["id"], batch_ids)
+            raise ValueError(
+                f'{label}: description "{rule["description"]}" for "{rule["bank_name"]}" already belongs to {owner["name"]} (id {owner["id"]})'
+            )
+        database.execute(
+            "INSERT INTO beneficiary_description_rules (bank_name, description, beneficiary_id) VALUES (?, ?, ?)",
+            (rule["bank_name"], rule["description"], beneficiary_id),
+        )
+
+
 def read_beneficiaries(database):
     beneficiaries = {
-        row["id"]: {**dict(row), **{field: [] for field in IDENTIFIER_FIELDS.values()}, "categories": []}
+        row["id"]: {**dict(row), **{field: [] for field in IDENTIFIER_FIELDS.values()}, "description_rules": [], "categories": []}
         for row in database.execute("SELECT id, name FROM beneficiaries")
     }
     for row in database.execute("SELECT beneficiary_id, kind, value FROM beneficiary_identifiers ORDER BY value"):
         beneficiaries[row["beneficiary_id"]][IDENTIFIER_FIELDS[row["kind"]]].append(row["value"])
+    for row in database.execute("SELECT * FROM beneficiary_description_rules ORDER BY bank_name, description"):
+        beneficiaries[row["beneficiary_id"]]["description_rules"].append({"bank_name": row["bank_name"], "description": row["description"]})
     linked_categories = database.execute("SELECT beneficiary_id, category_name FROM beneficiary_categories")
     for row in sorted(linked_categories, key=lambda row: row["category_name"].lower()):
         beneficiaries[row["beneficiary_id"]]["categories"].append(row["category_name"])
@@ -153,7 +212,7 @@ def with_account_matches(database, beneficiaries, payments):
                 account: [
                     name
                     for name in sorted(names.get(account, ()))
-                    if find(name, None) != beneficiary["id"] and find(name, account) == beneficiary["id"]
+                    if find(name, None, "") != beneficiary["id"] and find(name, account, "") == beneficiary["id"]
                 ]
                 for account in beneficiary["accounts"]
             },
@@ -166,6 +225,7 @@ def import_beneficiaries(database, beneficiaries):
     if not isinstance(beneficiaries, list) or not beneficiaries:
         raise ValueError("beneficiaries must be a non-empty list")
     imported_ids = []
+    payments = expenditures(database)
     with database:
         for index, beneficiary in enumerate(beneficiaries):
             label = f"beneficiaries[{index}]"
@@ -179,19 +239,22 @@ def import_beneficiaries(database, beneficiaries):
             name = checked_name(database, beneficiary.get("name"), label, imported_ids)
             bank_names = checked_identifiers(beneficiary.get("bank_names", []), f"{label} bank_names", normalized_name)
             accounts = checked_identifiers(beneficiary.get("accounts", []), f"{label} accounts", normalized_account)
+            rules = checked_rules(beneficiary.get("description_rules", []), f"{label} description_rules")
             categories = checked_categories(database, beneficiary.get("categories"), f"{label} categories")
-            if not bank_names and not accounts:
-                raise ValueError(f"{label} needs at least one bank name or account")
+            if not bank_names and not accounts and not rules:
+                raise ValueError(f"{label} needs at least one bank name, account or description rule")
+            refuse_rules_without_payments(rules, payments, label)
             beneficiary_id = database.execute("INSERT INTO beneficiaries (name) VALUES (?)", (name,)).lastrowid
             add_identifiers(database, beneficiary_id, "name", bank_names, label, imported_ids)
             add_identifiers(database, beneficiary_id, "account", accounts, label, imported_ids)
+            add_rules(database, beneficiary_id, rules, label, imported_ids)
             database.executemany(
                 "INSERT INTO beneficiary_categories (beneficiary_id, category_name) VALUES (?, ?)",
                 [(beneficiary_id, category) for category in categories],
             )
             imported_ids.append(beneficiary_id)
     saved = read_beneficiaries(database)
-    return with_account_matches(database, [saved[beneficiary_id] for beneficiary_id in imported_ids], expenditures(database))
+    return with_account_matches(database, [saved[beneficiary_id] for beneficiary_id in imported_ids], payments)
 
 
 def update_beneficiaries(database, beneficiaries):
@@ -266,7 +329,7 @@ def update_beneficiaries(database, beneficiaries):
         {
             **saved[beneficiary_id],
             "pattern_matches": {
-                pattern: [name for name in names_matching(pattern, payee_names) if find(name, None) == beneficiary_id]
+                pattern: [name for name in names_matching(pattern, payee_names) if find(name, None, "") == beneficiary_id]
                 for pattern in saved[beneficiary_id]["patterns"]
             },
         }
@@ -301,13 +364,22 @@ def beneficiary_finder(database):
         key=lambda item: (item[0].count("*") - len(item[0]), item[1]),
     )
     expressions = [(pattern_expression(pattern), beneficiary_id) for pattern, beneficiary_id in patterns]
+    rules = {}
+    for row in sorted(
+        database.execute("SELECT bank_name, description, beneficiary_id FROM beneficiary_description_rules"),
+        key=lambda row: (row["description"].count("*") - len(row["description"]), row["beneficiary_id"]),
+    ):
+        rules.setdefault(row["bank_name"], []).append((pattern_expression(row["description"]), row["beneficiary_id"]))
 
-    def find(party, account):
+    def find(party, account, description):
         payee_name = normalized_name(party)
         found = None
         if payee_name not in NAMELESS_PARTIES:
-            found = owners.get(("name", payee_name)) or next(
-                (beneficiary_id for expression, beneficiary_id in expressions if expression.fullmatch(payee_name)), None
+            payment_text = normalized_name(description)
+            found = (
+                next((beneficiary_id for expression, beneficiary_id in rules.get(payee_name, ()) if expression.fullmatch(payment_text)), None)
+                or owners.get(("name", payee_name))
+                or next((beneficiary_id for expression, beneficiary_id in expressions if expression.fullmatch(payee_name)), None)
             )
         if found is None and account:
             return owners.get(("account", normalized_account(account)))
@@ -335,7 +407,7 @@ def uncategorized_expenditures(database, limit=10):
     payments_without_name = 0
     for payment in sorted(payments, key=lambda payment: payment["date"], reverse=True):
         payee_name = normalized_name(payment["party"])
-        if find(payment["party"], payment["counterparty_account"]) is not None:
+        if find(payment["party"], payment["counterparty_account"], payment["description"]) is not None:
             continue
         if payee_name not in NAMELESS_PARTIES:
             payments_per_payee.setdefault(payee_name, []).append(payment)

@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS beneficiary_identifiers (
     beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id),
     PRIMARY KEY (kind, value)
 );
+CREATE TABLE IF NOT EXISTS beneficiary_description_rules (
+    bank_name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id),
+    PRIMARY KEY (bank_name, description)
+);
 CREATE TABLE IF NOT EXISTS beneficiary_categories (
     beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id),
     category_name TEXT NOT NULL COLLATE NOCASE REFERENCES categories(name),

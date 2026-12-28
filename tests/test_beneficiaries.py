@@ -88,6 +88,7 @@ def test_import_keeps_several_names_and_accounts(categorized):
         "bank_names": ["corner market 12", "corner market 34"],
         "accounts": ["NL00TEST0000000011"],
         "patterns": [],
+        "description_rules": [],
         "categories": ["Groceries"],
         "account_matches": {"NL00TEST0000000011": []},
     }
@@ -116,10 +117,10 @@ def test_names_are_matched_before_accounts(categorized):
     railway = {"name": "Railway", "bank_names": ["RAILWAY"], "categories": ["Transport"]}
     market, train = import_beneficiaries(categorized, [MARKET, railway])
     find = beneficiary_finder(categorized)
-    assert find("corner market 34", None) == market["id"]
-    assert find("Something else", "NL00TEST0000000011") == market["id"]
-    assert find("Railway", "NL00TEST0000000011") == train["id"]
-    assert find("Corner Market 99", None) is None
+    assert find("corner market 34", None, "") == market["id"]
+    assert find("Something else", "NL00TEST0000000011", "") == market["id"]
+    assert find("Railway", "NL00TEST0000000011", "") == train["id"]
+    assert find("Corner Market 99", None, "") is None
 
 
 @pytest.mark.parametrize(
@@ -127,7 +128,7 @@ def test_names_are_matched_before_accounts(categorized):
     [
         ({"categories": ["Travel"]}, "create_categories"),
         ({"categories": []}, "category"),
-        ({"bank_names": [], "accounts": []}, "bank name or account"),
+        ({"bank_names": [], "accounts": []}, "bank name, account or description rule"),
         ({"bank_names": "KIOSK"}, "list"),
         ({"bank_names": [" "]}, "non-empty"),
         ({"names": ["KIOSK"]}, "names"),
@@ -146,7 +147,7 @@ def test_a_refused_beneficiary_saves_none_of_the_batch(categorized, changes, mes
     with pytest.raises(ValueError, match=r"beneficiaries\[1\]") as refusal:
         import_beneficiaries(categorized, [railway, kiosk])
     assert message in str(refusal.value)
-    assert beneficiary_finder(categorized)("RAILWAY", None) is None
+    assert beneficiary_finder(categorized)("RAILWAY", None, "") is None
 
 
 @pytest.mark.parametrize("refused", [[], None, MARKET])
@@ -189,6 +190,7 @@ def test_an_older_database_gets_the_new_tables(tmp_path, monkeypatch):
     monkeypatch.setattr("kasblik.database.DATABASE", str(path))
     opened = open_database()
     assert list_categories(opened) == []
+    assert search_beneficiaries(opened, "anything") == []
     assert opened.execute("SELECT name FROM accounts").fetchone()[0] == "J. Doe"
 
 
@@ -292,14 +294,14 @@ def kiosk(spending):
 def test_an_update_replaces_only_the_given_lists(spending, kiosk):
     [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "bank_names": ["KIOSK 2"], "categories": ["Transport", "Groceries"]}])
     assert updated == {**kiosk, "bank_names": ["kiosk 2"], "categories": ["Groceries", "Transport"], "pattern_matches": {}}
-    assert beneficiary_finder(spending)("KIOSK 1", None) is None
+    assert beneficiary_finder(spending)("KIOSK 1", None, "") is None
 
 
 def test_a_pattern_covers_changing_names_and_reports_them(spending, kiosk):
     [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK *"]}])
     assert updated["pattern_matches"] == {"kiosk *": ["kiosk 1", "kiosk 2"]}
-    assert beneficiary_finder(spending)("Kiosk 777", None) == kiosk["id"]
-    assert beneficiary_finder(spending)("My Kiosk 777", None) is None
+    assert beneficiary_finder(spending)("Kiosk 777", None, "") == kiosk["id"]
+    assert beneficiary_finder(spending)("My Kiosk 777", None, "") is None
 
 
 def test_patterns_a_beneficiary_already_has_are_reported_and_not_checked_again(spending, kiosk):
@@ -358,9 +360,9 @@ def test_match_order_is_exact_name_then_longest_pattern_then_account(spending, k
     )
     update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK *"]}, {"id": north["id"], "patterns": ["KIOSK NORTH *"]}])
     find = beneficiary_finder(spending)
-    assert find("KIOSK NORTH 9", None) == single["id"]
-    assert find("KIOSK NORTH 5", None) == north["id"]
-    assert find("KIOSK 5", "NL00TEST0000000088") == kiosk["id"]
+    assert find("KIOSK NORTH 9", None, "") == single["id"]
+    assert find("KIOSK NORTH 5", None, "") == north["id"]
+    assert find("KIOSK 5", "NL00TEST0000000088", "") == kiosk["id"]
 
 
 def test_equally_long_patterns_go_to_the_lowest_id(spending, kiosk):
@@ -368,7 +370,7 @@ def test_equally_long_patterns_go_to_the_lowest_id(spending, kiosk):
         pay_to(spending, "2026-03-02", -100, name)
     [west] = import_beneficiaries(spending, [{"name": "West", "bank_names": ["WEST"], "categories": ["Groceries"]}])
     update_beneficiaries(spending, [{"id": west["id"], "patterns": ["* WEST"]}, {"id": kiosk["id"], "patterns": ["KIOSK*"]}])
-    assert beneficiary_finder(spending)("KIOSK 3 WEST", None) == kiosk["id"]
+    assert beneficiary_finder(spending)("KIOSK 3 WEST", None, "") == kiosk["id"]
 
 
 def test_everything_but_the_star_is_literal(spending, kiosk):
@@ -376,14 +378,14 @@ def test_everything_but_the_star_is_literal(spending, kiosk):
         pay_to(spending, "2026-03-02", -100, name)
     update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["PAY *CAFE [*]"]}])
     find = beneficiary_finder(spending)
-    assert find("PAY *CAFE [3]", None) == kiosk["id"]
-    assert find("PAY *CAFE 3", None) is None
+    assert find("PAY *CAFE [3]", None, "") == kiosk["id"]
+    assert find("PAY *CAFE 3", None, "") is None
 
 
 def test_a_name_can_move_between_beneficiaries_in_one_call(spending, kiosk):
     [other] = import_beneficiaries(spending, [{"name": "Other", "bank_names": ["OTHER"], "categories": ["Groceries"]}])
     update_beneficiaries(spending, [{"id": other["id"], "bank_names": ["OTHER", "KIOSK 1"]}, {"id": kiosk["id"], "bank_names": ["KIOSK 2"]}])
-    assert beneficiary_finder(spending)("KIOSK 1", None) == other["id"]
+    assert beneficiary_finder(spending)("KIOSK 1", None, "") == other["id"]
 
 
 @pytest.mark.parametrize("name", ["Kiosk", "KIOSK"])
@@ -473,8 +475,8 @@ def test_payments_without_a_name_are_only_found_by_account(spending):
     )
     spending.execute("INSERT INTO beneficiary_identifiers (kind, value, beneficiary_id) VALUES ('name', 'unknown', ?)", (kiosk["id"],))
     find = beneficiary_finder(spending)
-    assert find("unknown", None) is None
-    assert find("unknown", "NL00TEST0000000060") == parking["id"]
+    assert find("unknown", None, "") is None
+    assert find("unknown", "NL00TEST0000000060", "") == parking["id"]
 
 
 @pytest.mark.parametrize("save", [import_beneficiaries, update_beneficiaries])
@@ -514,3 +516,78 @@ def test_renaming_to_a_taken_name_in_an_update_gives_no_import_advice(spending, 
     with pytest.raises(ValueError) as refusal:
         update_beneficiaries(spending, [{"id": other["id"], "categories": ["Transport"]}, {"id": kiosk["id"], "name": "other"}])
     assert str(refusal.value) == f"beneficiaries[1]: Other already exists (id {other['id']})"
+
+
+PHOTO_RULE = {"bank_name": "PAYWELL", "description": "*Photo Shop*"}
+PHOTO_SHOP = {"name": "Photo Shop", "description_rules": [PHOTO_RULE], "categories": ["Groceries"]}
+
+
+@pytest.fixture
+def paywell(spending):
+    pay_to(spending, "2026-03-01", -1200, "PAYWELL", "NL00TEST0000000080", "AB12 PHOTO\n Shop 5")
+    pay_to(spending, "2026-03-02", -900, "Paywell", "NL00TEST0000000080", "CD34 Toy Shop")
+    pay_to(spending, "2026-03-03", -300, "Paywell", "NL00TEST0000000080")
+    return spending
+
+
+def test_a_description_rule_labels_only_the_payments_it_describes(paywell):
+    [photo_shop] = import_beneficiaries(paywell, [PHOTO_SHOP])
+    assert photo_shop["description_rules"] == [{"bank_name": "paywell", "description": "*photo shop*"}]
+    find = beneficiary_finder(paywell)
+    assert find("PayWell", None, "XY99  photo\nSHOP 7") == photo_shop["id"]
+    assert find("PAYWELL", None, "CD34 Toy Shop") is None
+    assert find("PAYWELL", None, "") is None
+    assert find("A friend", None, "photo shop") is None
+
+
+def test_purchases_no_rule_covers_stay_in_the_list(paywell):
+    import_beneficiaries(paywell, [PHOTO_SHOP])
+    [remaining] = [payee for payee in uncategorized_expenditures(paywell)["payees"] if payee["name"] == "Paywell"]
+    assert (remaining["payments"], remaining["total_cents"], remaining["descriptions"]) == (2, -1200, ["CD34 Toy Shop"])
+
+
+def test_a_description_rule_goes_before_the_exact_name(paywell):
+    photo_shop, company = import_beneficiaries(
+        paywell, [PHOTO_SHOP, {"name": "Paywell", "bank_names": ["PAYWELL"], "categories": ["Groceries"]}]
+    )
+    find = beneficiary_finder(paywell)
+    assert find("PAYWELL", None, "AB12 photo shop") == photo_shop["id"]
+    assert find("PAYWELL", None, "CD34 Toy Shop") == company["id"]
+    assert find("PAYWELL", None, "") == company["id"]
+
+
+def test_the_most_literal_description_rule_wins(paywell):
+    shops, photo_shop = import_beneficiaries(
+        paywell,
+        [{"name": "Shops", "description_rules": [{**PHOTO_RULE, "description": "*shop*"}], "categories": ["Groceries"]}, PHOTO_SHOP],
+    )
+    find = beneficiary_finder(paywell)
+    assert find("PAYWELL", None, "AB12 photo shop") == photo_shop["id"]
+    assert find("PAYWELL", None, "CD34 Toy Shop") == shops["id"]
+
+
+@pytest.mark.parametrize(
+    ("rules", "message"),
+    [
+        (PHOTO_RULE, "must be a list"),
+        (["*photo shop*"], "bank_name and a description"),
+        ([{"bank_name": "PAYWELL"}], "bank_name and a description"),
+        ([{**PHOTO_RULE, "account": "NL00TEST0000000080"}], "bank_name and a description"),
+        ([{**PHOTO_RULE, "bank_name": " "}], "non-empty"),
+        ([{**PHOTO_RULE, "description": "*"}], "at least 3 letters or digits"),
+        ([{**PHOTO_RULE, "description": "photo shop"}], "put * around"),
+        ([{**PHOTO_RULE, "bank_name": "Kiosk 1"}], "matches no payment"),
+        ([{**PHOTO_RULE, "bank_name": "Unknown"}], "is not a name"),
+        ([{"bank_name": "paywell", "description": "*TOY  shop"}], "already belongs to Toy Shop"),
+        ([{**PHOTO_RULE, "description": "*shop 5"}], "already used by beneficiaries[0]"),
+        ([], "bank name, account or description rule"),
+    ],
+)
+def test_a_refused_description_rule_saves_none_of_the_batch(paywell, rules, message):
+    toy_rule = {"bank_name": "PAYWELL", "description": "*toy shop"}
+    import_beneficiaries(paywell, [{"name": "Toy Shop", "description_rules": [toy_rule], "categories": ["Groceries"]}])
+    first = {"name": "First", "description_rules": [{**PHOTO_RULE, "description": "*shop 5"}], "categories": ["Groceries"]}
+    with pytest.raises(ValueError, match=r"beneficiaries\[1\]") as refusal:
+        import_beneficiaries(paywell, [first, {**PHOTO_SHOP, "description_rules": rules}])
+    assert message in str(refusal.value)
+    assert beneficiary_finder(paywell)("PAYWELL", None, "AB12 photo shop 5") is None
