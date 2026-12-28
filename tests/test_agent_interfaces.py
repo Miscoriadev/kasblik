@@ -117,3 +117,22 @@ def test_mcp_reports_a_locked_database(demo, monkeypatch):
     monkeypatch.setitem(TOOLS, "list_categories", (description, schema, locked))
     result = call_tool("list_categories", {})
     assert (result["isError"], result["content"][0]["text"]) == (True, "database is locked")
+
+
+def test_mcp_labels_part_of_a_payee_by_description(demo):
+    tool_result("create_categories", {"categories": [{"name": "Demo music", "description": "Made-up streaming"}]})
+    rule = {"bank_name": "Spotify", "description": "*demo*"}
+    [music] = tool_result("import_beneficiaries", {"beneficiaries": [{"name": "Demo music", "description_rules": [rule], "categories": ["Demo music"]}]})[
+        "beneficiaries"
+    ]
+    assert music["rule_matches"][0]["payments"] > 0
+    assert "Spotify" not in [payee["name"] for payee in tool_result("list_uncategorized_expenditures", {"limit": 100})["payees"]]
+
+
+def test_mcp_explains_description_rules():
+    for name in ("import_beneficiaries", "update_beneficiaries"):
+        description, schema, _ = TOOLS[name]
+        rules = schema["properties"]["beneficiaries"]["items"]["properties"]["description_rules"]
+        assert rules["items"]["required"] == ["bank_name", "description"]
+        assert "rule_matches" in description
+    assert "description_rules" in TOOLS["list_uncategorized_expenditures"][0]

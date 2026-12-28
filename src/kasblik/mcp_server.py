@@ -27,7 +27,19 @@ INSTRUCTIONS = (
 MONTHS_SCHEMA = {"type": "integer", "minimum": 1, "maximum": 120, "description": "Months ahead, default 6"}
 TEXT_SCHEMA = {"type": "string"}
 TEXT_LIST_SCHEMA = {"type": "array", "items": TEXT_SCHEMA}
-BENEFICIARY_PROPERTIES = {"name": TEXT_SCHEMA, "bank_names": TEXT_LIST_SCHEMA, "accounts": TEXT_LIST_SCHEMA, "categories": TEXT_LIST_SCHEMA}
+DESCRIPTION_RULE_SCHEMA = {
+    "type": "object",
+    "properties": {"bank_name": TEXT_SCHEMA, "description": TEXT_SCHEMA},
+    "required": ["bank_name", "description"],
+    "additionalProperties": False,
+}
+BENEFICIARY_PROPERTIES = {
+    "name": TEXT_SCHEMA,
+    "bank_names": TEXT_LIST_SCHEMA,
+    "accounts": TEXT_LIST_SCHEMA,
+    "description_rules": {"type": "array", "items": DESCRIPTION_RULE_SCHEMA},
+    "categories": TEXT_LIST_SCHEMA,
+}
 
 
 def get_overview(database, arguments):
@@ -251,7 +263,8 @@ TOOLS = {
     "list_uncategorized_expenditures": (
         "Spending whose payee isn't linked to a known beneficiary, one row per payee, most payments first. "
         "An account with other_payee_names above 0 is shared, often by a payment processor: don't link it. "
-        "A 0 doesn't prove that it isn't shared.",
+        "A 0 doesn't prove that it isn't shared. If the payee is a payment or ticket company and the descriptions name the real shop, "
+        "use description_rules instead of linking the payee's name.",
         {
             "type": "object",
             "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": beneficiaries.UNCATEGORIZED_MAX_LIMIT, "description": "Payees to return, default 10"}},
@@ -259,15 +272,17 @@ TOOLS = {
         list_uncategorized_expenditures,
     ),
     "import_beneficiaries": (
-        "Add new beneficiaries: name (natural and readable), categories (at least one), and bank_names (exactly as listed), accounts or both. "
+        "Add new beneficiaries: name (natural and readable), categories (at least one), and bank_names (exactly as listed), accounts, description_rules or a mix. "
         "Prefer bank_names; add an account only when it clearly belongs to this payee, and check account_matches in the reply for other payees it claims. "
+        "A description rule links only the payments to one bank_name whose whole description matches, where * stands for any text, such as *photo shop*; "
+        "use it when the payee is a payment company. It must match a payment already in the data; check rule_matches in the reply. "
         "Call list_categories at least once before labelling, and search_beneficiaries to see if the beneficiary is already known. "
         "Saves everything or nothing.",
         entries_schema("beneficiaries", BENEFICIARY_PROPERTIES, ["name", "categories"]),
         import_beneficiaries,
     ),
     "search_beneficiaries": (
-        "Find known beneficiaries by part of their name, bank names, patterns or account number. Gives the ids that update_beneficiaries needs.",
+        "Find known beneficiaries by part of their name, bank names, patterns, description rules or account number. Gives the ids that update_beneficiaries needs.",
         {"type": "object", "properties": {"text": TEXT_SCHEMA}, "required": ["text"]},
         search_beneficiaries,
     ),
@@ -275,7 +290,8 @@ TOOLS = {
         "Change beneficiaries by id. A list you give replaces the old one, so include what should stay; fields you leave out don't change. "
         "Call list_categories at least once before labelling. Link exact bank_names first; only when a payee's name keeps changing, "
         "add a pattern, where * stands for any text. A new pattern needs at least 3 letters or digits and must cover at least 2 payee names "
-        "already in the data. Check pattern_matches and account_matches in the reply. Saves everything or nothing.",
+        "already in the data. Use description_rules when one payee name covers several shops; they go before bank_names. "
+        "Check rule_matches, pattern_matches and account_matches in the reply. Saves everything or nothing.",
         entries_schema("beneficiaries", {"id": {"type": "integer"}, **BENEFICIARY_PROPERTIES, "patterns": TEXT_LIST_SCHEMA}, ["id"]),
         update_beneficiaries,
     ),
