@@ -483,3 +483,20 @@ def test_unknown_is_refused_as_a_bank_name(spending, kiosk, save):
         save(spending, [entry])
     assert str(refusal.value) == 'beneficiaries[0]: "unknown" is not a name; payments without a name can only be linked by account'
     assert search_beneficiaries(spending, "nown") == []
+
+
+def test_joint_holders_with_short_names_do_not_hide_payees(categorized):
+    add_account(categorized, "main", "NL00TEST0000000001", "J. Doe")
+    add_account(categorized, "joint", "NL00TEST0000000002", "A. Li,B. Chen")
+    for party in ["AliExpress", "A. Li", "B. CHEN"]:
+        pay_to(categorized, "2026-03-01", -100, party)
+    assert [payee["name"] for payee in uncategorized_expenditures(categorized)["payees"]] == ["AliExpress"]
+
+
+@pytest.mark.parametrize("holders", ["A. Doe,J. Doe,", "A. Doe,Иван Петров"])
+def test_a_holder_without_latin_letters_hides_nothing(categorized, holders):
+    add_account(categorized, "main", "NL00TEST0000000001", "J. Doe")
+    add_account(categorized, "joint", "NL00TEST0000000002", holders)
+    for party in ["Kiosk", "Пекарня", "A. Doe"]:
+        pay_to(categorized, "2026-03-01", -100, party)
+    assert {payee["name"] for payee in uncategorized_expenditures(categorized)["payees"]} == {"Kiosk", "Пекарня"}

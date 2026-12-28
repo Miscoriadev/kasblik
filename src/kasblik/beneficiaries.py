@@ -1,7 +1,7 @@
 import re
 
 from kasblik.cash_flows import TRADING212_DEPOSIT, UNKNOWN_PARTY, load_card_flows, load_cash_flows
-from kasblik.model import household_keys, is_household
+from kasblik.model import household_keys, name_key
 
 CATEGORY_NAME_MAX_LENGTH = 30
 UNCATEGORIZED_MAX_LIMIT = 100
@@ -318,11 +318,11 @@ def beneficiary_finder(database):
 
 
 def expenditures(database):
-    household = household_keys(database)
+    household = household_keys(database) - {""}
     return [
         cash_flow
         for cash_flow in [*load_cash_flows(database), *load_card_flows(database)]
-        if cash_flow["cents"] < 0 and cash_flow["party"] != TRADING212_DEPOSIT and not is_household(cash_flow["party"], household)
+        if cash_flow["cents"] < 0 and cash_flow["party"] != TRADING212_DEPOSIT and name_key(cash_flow["party"]) not in household
     ]
 
 
