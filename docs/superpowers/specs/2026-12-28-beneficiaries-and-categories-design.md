@@ -47,6 +47,7 @@ time Kasblik opens them.
 - The first match counts: exact name, then pattern, then account. Names go before accounts
   because payment processors use one account for many shops.
 - Capitals and extra spaces are ignored. Spaces in account numbers are too.
+- `unknown` stands for a missing name. It is never matched as a name and can't be a bank name.
 - In a pattern, `*` stands for any text and everything else is literal. Patterns only apply to
   names. If several match, the one with the most literal characters wins.
 - A new beneficiary can't have patterns. They can only be added with an update, and only if
@@ -61,7 +62,7 @@ time Kasblik opens them.
 | `create_categories` | Adds a list of categories, each with `name` (at most 30 characters) and `description` |
 | `list_uncategorized_expenditures` | Payees without a known beneficiary; `limit` is 10 by default, 100 at most |
 | `import_beneficiaries` | Adds a list, each with `name`, `bank_names`, `accounts` and `categories` |
-| `search_beneficiaries` | Finds text in readable names, bank names, patterns and accounts; returns everything known, with ids |
+| `search_beneficiaries` | Finds text in readable names, bank names, patterns and, for text with a digit, accounts; returns everything known, with ids |
 | `update_beneficiaries` | Changes a list by `id`: `name`, `bank_names`, `accounts`, `patterns`, `categories` |
 
 - The server instructions, and the descriptions of the import and update tools, tell the agent to
@@ -69,6 +70,8 @@ time Kasblik opens them.
   use exact names first, and a pattern only when a payee's name keeps changing.
 - Import and update refuse unknown categories and point to `list_categories` and
   `create_categories`. A beneficiary always keeps at least one category and one identifier.
+- Every beneficiary in an import, update or search reply has `account_matches`: per linked
+  account, the other payee names it claims only because of that account.
 - In an update, a list that is given replaces the old one and anything left out stays the same.
 - A call saves everything or nothing. An error names the entry that caused it, and for an
   identifier already in use, the beneficiary that has it.
@@ -84,7 +87,7 @@ time Kasblik opens them.
   payment processor stands out.
 - Payees with the most payments come first. The reply also says how many payees remain.
 - It covers money going out, including purchases on imported credit cards. Transfers to the
-  user's own accounts, the joint account's holders and Trading 212 are left out.
+  user's own accounts, the joint account's holders (exact names) and Trading 212 are left out.
 - Payments without a name or description can only be linked by account. Those that aren't are
   counted, not listed.
 
