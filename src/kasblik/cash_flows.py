@@ -8,6 +8,7 @@ from kasblik.payment_kinds import NEVER_RECURRING_KINDS, SHOP_MINIMUM_PAYMENTS, 
 
 OWN_ACCOUNT_NAMES = ("trading 212",)
 TRADING212_DEPOSIT = "Trading 212 deposit"
+UNKNOWN_PARTY = "unknown"
 CARD_BILL_WORDS = ("creditcard", "credit card")
 CARD_POSTING_DELAY = timedelta(days=2)
 BANK_DEPOSIT_MATCH = timedelta(days=5)
@@ -36,6 +37,7 @@ def load_cash_flows(database):
                 continue
             party = TRADING212_DEPOSIT
             kind = TRANSFER
+            counterparty_account = None
             has_counterparty_account = True
         elif row["source"] == "card":
             party = row["counterparty"]
@@ -43,15 +45,17 @@ def load_cash_flows(database):
             if is_repayment or any(name in party.lower() for name in OWN_ACCOUNT_NAMES):
                 continue
             kind = None
+            counterparty_account = None
             has_counterparty_account = False
         else:
             other_account = transaction.get("creditor_account" if row["amount_cents"] < 0 else "debtor_account") or {}
-            party = row["counterparty"] or clean_description(row["bank"], row["description"] or "") or "unknown"
+            party = row["counterparty"] or clean_description(row["bank"], row["description"] or "") or UNKNOWN_PARTY
             is_own_account = other_account.get("iban") in own_ibans or party.lower() in own_names
             if is_own_account or any(name in party.lower() for name in OWN_ACCOUNT_NAMES):
                 continue
             kind = payment_kind(transaction.get("bank_transaction_code"))
-            has_counterparty_account = bool(other_account.get("iban"))
+            counterparty_account = other_account.get("iban") or None
+            has_counterparty_account = bool(counterparty_account)
         cash_flows.append(
             {
                 "id": f"{row['account_id']}:{row['id']}",
@@ -62,6 +66,7 @@ def load_cash_flows(database):
                 "description": row["description"] or "",
                 "payment_kind": kind,
                 "has_counterparty_account": has_counterparty_account,
+                "counterparty_account": counterparty_account,
             }
         )
 
@@ -109,6 +114,7 @@ def load_card_flows(database):
             "party": row["counterparty"],
             "description": row["description"] or "",
             "can_recur": True,
+            "counterparty_account": None,
         }
         for row in database.execute(
             "SELECT t.* FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE a.source = 'card' ORDER BY t.booking_date"

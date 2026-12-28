@@ -1,6 +1,7 @@
 import sqlite3
 
 import pytest
+from conftest import add_account, add_transaction
 
 from kasblik.beneficiaries import (
     beneficiary_finder,
@@ -8,6 +9,7 @@ from kasblik.beneficiaries import (
     import_beneficiaries,
     list_categories,
     search_beneficiaries,
+    uncategorized_expenditures,
 )
 from kasblik.database import open_database
 
@@ -20,6 +22,21 @@ MARKET = {"name": "Corner Market", "bank_names": ["CORNER MARKET 12", "Corner  M
 def categorized(database):
     create_categories(database, [GROCERIES, TRANSPORT])
     return database
+
+
+def pay_to(database, day, cents, party, account=None, description=None):
+    raw = {"creditor_account": {"iban": account}} if account else None
+    add_transaction(database, "main", day, cents, party, raw, description=description)
+
+
+@pytest.fixture
+def spending(categorized):
+    add_account(categorized, "main", "NL00TEST0000000001", "J. Doe")
+    add_account(categorized, "joint", "NL00TEST0000000002", "A. Doe,J. Doe")
+    pay_to(categorized, "2026-01-05", -1000, "KIOSK 1", "NL00TEST0000000050", "first")
+    pay_to(categorized, "2026-02-05", -1500, "Kiosk 1", "NL00TEST0000000050", "second")
+    pay_to(categorized, "2026-02-06", -9000, "Webshop", "NL00TEST0000000050")
+    return categorized
 
 
 def test_categories_are_listed_by_name(database):
@@ -171,3 +188,57 @@ def test_an_older_database_gets_the_new_tables(tmp_path, monkeypatch):
     opened = open_database()
     assert list_categories(opened) == []
     assert opened.execute("SELECT name FROM accounts").fetchone()[0] == "J. Doe"
+
+
+def test_uncategorized_payments_are_grouped_per_payee(spending):
+    result = uncategorized_expenditures(spending)
+    assert result["payees"][0] == {
+        "name": "Kiosk 1",
+        "payments": 2,
+        "total_cents": -2500,
+        "first_date": "2026-01-05",
+        "last_date": "2026-02-05",
+        "descriptions": ["second", "first"],
+        "accounts": [{"account": "NL00TEST0000000050", "other_payee_names": 1}],
+    }
+    assert (len(result["payees"]), result["remaining"], result["payments_without_name"]) == (2, 0, 0)
+
+
+def test_known_beneficiaries_leave_the_list(spending):
+    import_beneficiaries(spending, [{"name": "Kiosk", "bank_names": ["kiosk 1"], "categories": ["Groceries"]}])
+    assert [payee["name"] for payee in uncategorized_expenditures(spending)["payees"]] == ["Webshop"]
+
+
+def test_the_limit_counts_payees(spending):
+    for number in range(12):
+        pay_to(spending, "2026-03-01", -100, f"Shop {number:02}")
+    assert (len(uncategorized_expenditures(spending)["payees"]), uncategorized_expenditures(spending)["remaining"]) == (10, 4)
+    assert (len(uncategorized_expenditures(spending, 1)["payees"]), uncategorized_expenditures(spending, 1)["remaining"]) == (1, 13)
+
+
+@pytest.mark.parametrize("limit", [0, 101, "10", True, None])
+def test_the_limit_is_checked(spending, limit):
+    with pytest.raises(ValueError, match="1 to 100"):
+        uncategorized_expenditures(spending, limit)
+
+
+def test_income_and_own_transfers_are_left_out(spending):
+    pay_to(spending, "2026-03-01", 5000, "Employer")
+    pay_to(spending, "2026-03-01", -5000, "Joint", "NL00TEST0000000002")
+    pay_to(spending, "2026-03-01", -5000, "A. Doe", "NL00TEST0000000077")
+    pay_to(spending, "2026-03-01", -5000, "Trading 212")
+    assert {payee["name"] for payee in uncategorized_expenditures(spending)["payees"]} == {"Kiosk 1", "Webshop"}
+
+
+def test_payments_without_a_name_are_counted_unless_their_account_is_known(spending):
+    pay_to(spending, "2026-03-01", -100, None)
+    pay_to(spending, "2026-03-02", -100, None, "NL00TEST0000000060")
+    assert uncategorized_expenditures(spending)["payments_without_name"] == 2
+    import_beneficiaries(spending, [{"name": "Parking", "accounts": ["NL00TEST0000000060"], "categories": ["Transport"]}])
+    assert uncategorized_expenditures(spending)["payments_without_name"] == 1
+
+
+def test_imported_card_purchases_are_listed(spending):
+    add_account(spending, "card", None, "Credit card", source="card")
+    add_transaction(spending, "card", "2026-03-01", -700, "Streaming", {"bank_transaction_code": {"description": "Purchase"}})
+    assert "Streaming" in [payee["name"] for payee in uncategorized_expenditures(spending)["payees"]]

@@ -37,6 +37,10 @@ def household_keys(database):
     return {name_key(holder) for holders in holder_lists for holder in holders.split(",")}
 
 
+def is_household(party, household):
+    return any(name_key(party).startswith(key) for key in household)
+
+
 def build_model(database, today, monthly_deposit=None):
     settings = load_settings()
     budget = load_budget()
@@ -60,7 +64,7 @@ def build_model(database, today, monthly_deposit=None):
         )
         is_planned = settings["planned"] and cash_flow["planned"] is not None
         cash_flow["line"] = matching_line(cash_flow, lines) if settings["budget"] and not is_planned else None
-        cash_flow["is_household"] = any(name_key(cash_flow["party"]).startswith(key) for key in household)
+        cash_flow["is_household"] = is_household(cash_flow["party"], household)
         cash_flow["is_one_time"] = cash_flow["id"] in one_time or is_planned
         cash_flow["repeat"] = repeating.get(cash_flow["id"])
     recurring = find_recurring(cash_flows, today, settings["varying_bills"])

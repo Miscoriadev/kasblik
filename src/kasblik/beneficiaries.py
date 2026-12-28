@@ -1,4 +1,9 @@
+from kasblik.cash_flows import TRADING212_DEPOSIT, UNKNOWN_PARTY, load_card_flows, load_cash_flows
+from kasblik.model import household_keys, is_household
+
 CATEGORY_NAME_MAX_LENGTH = 30
+UNCATEGORIZED_MAX_LIMIT = 100
+DESCRIPTIONS_PER_PAYEE = 3
 IMPORT_FIELDS = {"name", "bank_names", "accounts", "categories"}
 IDENTIFIER_FIELDS = {"name": "bank_names", "account": "accounts", "pattern": "patterns"}
 
@@ -161,3 +166,55 @@ def beneficiary_finder(database):
         return found
 
     return find
+
+
+def expenditures(database):
+    household = household_keys(database)
+    return [
+        cash_flow
+        for cash_flow in [*load_cash_flows(database), *load_card_flows(database)]
+        if cash_flow["cents"] < 0 and cash_flow["party"] != TRADING212_DEPOSIT and not is_household(cash_flow["party"], household)
+    ]
+
+
+def uncategorized_expenditures(database, limit=10):
+    if type(limit) is not int or not 1 <= limit <= UNCATEGORIZED_MAX_LIMIT:
+        raise ValueError(f"limit must be a whole number from 1 to {UNCATEGORIZED_MAX_LIMIT}")
+    find = beneficiary_finder(database)
+    payments_per_payee = {}
+    payee_names_per_account = {}
+    payments_without_name = 0
+    for payment in sorted(expenditures(database), key=lambda payment: payment["date"], reverse=True):
+        payee_name = normalized_name(payment["party"])
+        has_name = payee_name not in ("", UNKNOWN_PARTY)
+        account = payment["counterparty_account"]
+        if has_name and account:
+            payee_names_per_account.setdefault(normalized_account(account), set()).add(payee_name)
+        if find(payment["party"], account) is not None:
+            continue
+        if has_name:
+            payments_per_payee.setdefault(payee_name, []).append(payment)
+        else:
+            payments_without_name += 1
+    payees = []
+    for payee_name, payments in sorted(
+        payments_per_payee.items(),
+        key=lambda item: (-len(item[1]), sum(payment["cents"] for payment in item[1]), item[0]),
+    ):
+        accounts = {normalized_account(payment["counterparty_account"]) for payment in payments if payment["counterparty_account"]}
+        descriptions = dict.fromkeys(payment["description"] for payment in payments if payment["description"])
+        payees.append(
+            {
+                "name": payments[0]["party"],
+                "payments": len(payments),
+                "total_cents": sum(payment["cents"] for payment in payments),
+                "first_date": payments[-1]["date"].isoformat(),
+                "last_date": payments[0]["date"].isoformat(),
+                "descriptions": list(descriptions)[:DESCRIPTIONS_PER_PAYEE],
+                "accounts": [
+                    {"account": account, "other_payee_names": len(payee_names_per_account[account] - {payee_name})}
+                    for account in sorted(accounts)
+                ],
+            }
+        )
+    return {"payees": payees[:limit], "remaining": len(payees[limit:]), "payments_without_name": payments_without_name}
