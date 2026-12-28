@@ -250,7 +250,8 @@ TOOLS = {
     ),
     "list_uncategorized_expenditures": (
         "Spending whose payee isn't linked to a known beneficiary, one row per payee, most payments first. "
-        "An account with other_payee_names above 0 is shared, often by a payment processor: don't link it.",
+        "An account with other_payee_names above 0 is shared, often by a payment processor: don't link it. "
+        "A 0 doesn't prove that it isn't shared.",
         {
             "type": "object",
             "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": beneficiaries.UNCATEGORIZED_MAX_LIMIT, "description": "Payees to return, default 10"}},
@@ -258,7 +259,8 @@ TOOLS = {
         list_uncategorized_expenditures,
     ),
     "import_beneficiaries": (
-        "Add new beneficiaries: name (natural and readable), bank_names (exactly as listed), accounts and categories. "
+        "Add new beneficiaries: name (natural and readable), categories (at least one), and bank_names (exactly as listed), accounts or both. "
+        "Prefer bank_names; add an account only when it clearly belongs to this payee, and check account_matches in the reply for other payees it claims. "
         "Call list_categories at least once before labelling, and search_beneficiaries to see if the beneficiary is already known. "
         "Saves everything or nothing.",
         entries_schema("beneficiaries", BENEFICIARY_PROPERTIES, ["name", "categories"]),
@@ -272,7 +274,8 @@ TOOLS = {
     "update_beneficiaries": (
         "Change beneficiaries by id. A list you give replaces the old one, so include what should stay; fields you leave out don't change. "
         "Call list_categories at least once before labelling. Link exact bank_names first; only when a payee's name keeps changing, "
-        "add a pattern, where * stands for any text. Check pattern_matches in the reply. Saves everything or nothing.",
+        "add a pattern, where * stands for any text. A new pattern needs at least 3 letters or digits and must cover at least 2 payee names "
+        "already in the data. Check pattern_matches and account_matches in the reply. Saves everything or nothing.",
         entries_schema("beneficiaries", {"id": {"type": "integer"}, **BENEFICIARY_PROPERTIES, "patterns": TEXT_LIST_SCHEMA}, ["id"]),
         update_beneficiaries,
     ),
