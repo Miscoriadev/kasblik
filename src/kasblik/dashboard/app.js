@@ -165,13 +165,14 @@ function showSummary(forecast, accounts, lastSynced) {
 
   const average = forecast.average_gain;
   const gain = average.kept + average.investment_growth;
+  const isPastGrowthKnown = average.past_investment_growth !== null;
   const pastGain = average.past_kept + average.past_investment_growth;
   setTile("tile-saving", {
     label: `Average gain per month, next ${average.months} months`,
     value: formatWholeMoney(gain),
     "value-tone": moneyTone(gain),
-    note: `${forecast.has_investments ? "Kept plus Trading 212 growth" : "Income minus costs and one-offs"}. Last ${average.months} months: ${formatWholeMoney(pastGain)} per month`,
-    tone: gain >= pastGain ? "good" : "bad",
+    note: `${forecast.has_investments ? "Kept plus Trading 212 growth" : "Income minus costs and one-offs"}. Last ${average.months} months: ${isPastGrowthKnown ? `${formatWholeMoney(pastGain)} per month` : "unknown"}`,
+    tone: !isPastGrowthKnown ? "" : gain >= pastGain ? "good" : "bad",
   });
 
   const investments = forecast.investments;
@@ -182,8 +183,8 @@ function showSummary(forecast, accounts, lastSynced) {
     label: `Trading 212 growth per month, next ${forecast.average_gain.months} months`,
     value: formatWholeMoney(growthPerMonth),
     "value-tone": moneyTone(growthPerMonth),
-    note: `${growth}, on top of ${formatWholeMoney(forecast.average_gain.investment_deposits)} deposits per month. Last ${forecast.average_gain.months} months: ${formatWholeMoney(pastGrowthPerMonth)} per month`,
-    tone: growthPerMonth >= pastGrowthPerMonth ? "good" : "bad",
+    note: `${growth}, on top of ${formatWholeMoney(forecast.average_gain.investment_deposits)} deposits per month. Last ${forecast.average_gain.months} months: ${isPastGrowthKnown ? `${formatWholeMoney(pastGrowthPerMonth)} per month` : "unknown"}`,
+    tone: !isPastGrowthKnown ? "" : growthPerMonth >= pastGrowthPerMonth ? "good" : "bad",
   });
 
   setTile("tile-dividends", {
@@ -249,7 +250,9 @@ function showBreakdowns(forecast) {
     moneyRow("Trading 212 growth", average.investment_growth),
     moneyRow(`Gain per month, next ${average.months} months`, average.kept + average.investment_growth, true),
     moneyRow(`Last ${average.months} months, kept`, average.past_kept),
-    moneyRow(`Last ${average.months} months, Trading 212 growth`, average.past_investment_growth),
+    average.past_investment_growth === null
+      ? { label: `Last ${average.months} months, Trading 212 growth`, value: "Unknown" }
+      : moneyRow(`Last ${average.months} months, Trading 212 growth`, average.past_investment_growth),
   ];
 
   const coming = forecast.average_gain;

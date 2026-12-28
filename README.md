@@ -183,7 +183,9 @@ command line follows the same settings.
 
 **Past investment value.** Trading 212's API only gives today's value, so the history is
 rebuilt from every order fill (shares held on each day), daily closing prices from Tiingo
-(US stocks), the ECB's EUR/USD rate, and the uninvested cash.
+(US stocks), the ECB's EUR/USD rate, and the uninvested cash. On days you held a stock without
+known prices, the value is unknown. When that leaves nothing to measure, the forecast grows at
+your own return instead and shows no likely range.
 
 ## Try it with demo data
 
