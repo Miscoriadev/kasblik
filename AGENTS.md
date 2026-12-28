@@ -48,6 +48,7 @@ dashboard restart; static dashboard files don't.
 | `importers/` | CSV importers: one `Importer` entry per format, shared logic in `common.py` |
 | `payment_kinds.py`, `cash_flows.py` | Payment kind per bank code or wording; cash flows without own transfers |
 | `recurring.py`, `one_offs.py`, `extra_pay.py` | Detection rules |
+| `beneficiaries.py` | Spending categories and beneficiaries, labelled by an agent; not used by the forecast |
 | `model.py`, `events.py`, `timeline.py`, `forecast.py` | Forecast model, future events, per-period rows, dashboard data |
 | `investments/` | Trading 212, prices (Tiingo, ECB), returns |
 | `bank_report.py` | `kasblik bank-codes`: payment types without personal data |

@@ -314,7 +314,8 @@ service, not even a private repository.
 
 An AI agent can install and run Kasblik for you and answer questions about your money: the
 command line gives JSON (`kasblik forecast --json`, `kasblik timeline ...`) and `kasblik mcp`
-runs an MCP server with the same data, plus syncing and budget changes after you agree.
+runs an MCP server with the same data, plus syncing and budget changes after you agree, and
+labelling what you spend with categories.
 [docs/agents.md](https://github.com/NealimeKenna/kasblik/blob/main/docs/agents.md) explains the setup, what only you should do (bank logins,
 keys) and the privacy trade-off: what the agent reads goes to its AI provider. Agents that work
 on the code itself read [AGENTS.md](https://github.com/NealimeKenna/kasblik/blob/main/AGENTS.md).
@@ -328,8 +329,9 @@ on the code itself read [AGENTS.md](https://github.com/NealimeKenna/kasblik/blob
   your history and settings.
 - **One currency.** All accounts are added up in your country's currency, without
   converting. Investment values assume a euro account.
-- **No categories.** ING and Revolut don't send merchant categories; budget match words are
-  the only grouping.
+- **Categories only through an agent.** ING and Revolut don't send merchant categories. A
+  connected AI agent can label the businesses and people you pay, but the dashboard and the
+  forecast don't use the labels yet.
 - **Tiingo allows 50 requests an hour.** The first price download for a large portfolio takes
   more than one sync; each sync says how many stocks are left.
 - **The forecast extrapolates the past.** One-offs swing 25 to 45% from year to year, and a

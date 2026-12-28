@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 
@@ -7,7 +8,7 @@ import pytest
 
 from conftest import PROJECT, TEST_HOME
 from kasblik import config
-from kasblik.mcp_server import call_tool
+from kasblik.mcp_server import INSTRUCTIONS, TOOLS, call_tool
 
 
 def run_kasblik(*arguments, stdin=None):
@@ -81,3 +82,38 @@ def test_mcp_update_planned_validates_and_saves(demo, tmp_path, monkeypatch):
 @pytest.mark.parametrize("arguments", [{"monthly_deposit": -1}, {}])
 def test_mcp_tool_errors_are_reported_not_raised(demo, arguments):
     assert call_tool("try_monthly_deposit", arguments)["isError"] is True
+
+
+def tool_result(name, arguments):
+    result = call_tool(name, arguments)
+    assert result["isError"] is False, result["content"][0]["text"]
+    return json.loads(result["content"][0]["text"])
+
+
+def test_mcp_categorizes_an_expenditure(demo):
+    payee = tool_result("list_uncategorized_expenditures", {"limit": 1})["payees"][0]
+    tool_result("create_categories", {"categories": [{"name": "Demo groceries", "description": "Made-up shops"}]})
+    assert "Demo groceries" in [category["name"] for category in tool_result("list_categories", {})["categories"]]
+    [imported] = tool_result(
+        "import_beneficiaries", {"beneficiaries": [{"name": "Demo shop", "bank_names": [payee["name"]], "categories": ["Demo groceries"]}]}
+    )["beneficiaries"]
+    [renamed] = tool_result("update_beneficiaries", {"beneficiaries": [{"id": imported["id"], "name": "Demo supermarket"}]})["beneficiaries"]
+    assert renamed["name"] == "Demo supermarket"
+    assert [found["id"] for found in tool_result("search_beneficiaries", {"text": payee["name"]})["beneficiaries"]] == [imported["id"]]
+    assert payee["name"] not in [other["name"] for other in tool_result("list_uncategorized_expenditures", {"limit": 100})["payees"]]
+
+
+def test_mcp_tells_the_agent_to_list_categories_first():
+    assert "list_categories" in INSTRUCTIONS
+    for name in ("import_beneficiaries", "update_beneficiaries"):
+        assert "list_categories" in TOOLS[name][0]
+
+
+def test_mcp_reports_a_locked_database(demo, monkeypatch):
+    def locked(database, arguments):
+        raise sqlite3.OperationalError("database is locked")
+
+    description, schema, _ = TOOLS["list_categories"]
+    monkeypatch.setitem(TOOLS, "list_categories", (description, schema, locked))
+    result = call_tool("list_categories", {})
+    assert (result["isError"], result["content"][0]["text"]) == (True, "database is locked")
