@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kasblik overview</title>
+    <script src="../lib/theme.js"></script>
+    <link rel="stylesheet" href="../styles/tokens.css" />
+    <link rel="stylesheet" href="../styles/base.css" />
+    <link rel="stylesheet" href="overview.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header class="page">
+        <h1>Overview</h1>
+        <a class="secondary" href="../">Forecast and settings</a>
+      </header>
+      <p id="status" class="muted" role="status">Loading</p>
+
+      <div id="overview" class="overview" hidden>
+        <section class="figures" aria-label="Key figures">
+          <article class="card hero" id="net-worth"></article>
+          <article class="card figure" id="average-income"></article>
+          <article class="card figure" id="last-income"></article>
+          <article class="card figure" id="fixed-costs"></article>
+          <article class="card figure" id="growth"></article>
+        </section>
+
+        <div class="spending">
+          <section class="card categories" aria-labelledby="categories-heading">
+            <h2 id="categories-heading">Average monthly expenses</h2>
+            <p class="secondary" id="categories-summary"></p>
+            <div id="category-bars" class="bars"></div>
+            <p class="muted" id="categories-note"></p>
+          </section>
+
+          <section class="card" aria-labelledby="beneficiaries-heading">
+            <h2 id="beneficiaries-heading">Beneficiaries</h2>
+            <div id="category-filter" class="filter" role="group" aria-label="Show categories"></div>
+            <p class="secondary" id="beneficiaries-summary" aria-live="polite"></p>
+            <table class="beneficiaries">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Categories</th>
+                  <th scope="col">Per month</th>
+                </tr>
+              </thead>
+              <tbody id="beneficiaries"></tbody>
+            </table>
+            <button type="button" class="link" id="show-all" hidden></button>
+          </section>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>
