@@ -10,6 +10,8 @@ from kasblik.recurring import find_recurring
 
 MEASURED_MONTHS = 12
 WEEKS_PER_MONTH = 52 / 12
+ENDED_SERIES_MINIMUM_PAYMENTS = 3
+EXPENSE_KINDS = ("all", "recurring", "incidental")
 RECENT_PRICE = timedelta(days=7)
 NAMELESS_LABEL = "No name"
 NET_WORTH_GROUPS = {"Cash": ("enable_banking", "savings"), "Investments": ("trading212",)}
@@ -108,23 +110,48 @@ def income(payees, months):
     }
 
 
-def fixed_costs(payments, find, beneficiaries, today):
+def recurring_series(payments, find, today):
     costs_per_beneficiary = {}
     for payment in payments:
         if payment["cents"] < 0 and not is_bill(payment):
             beneficiary_id = find(payment["party"], None, payment["description"])
             costs_per_beneficiary.setdefault(beneficiary_id, []).append({**payment, "line": None})
+    return [
+        {
+            **recurring,
+            "beneficiary_id": beneficiary_id,
+            "payment_ids": {
+                cost["id"]
+                for cost in costs
+                if cost["can_recur"]
+                and cost["party"].lower() == recurring["party"].lower()
+                and (recurring["is_varying"] or cost["cents"] == recurring["cents"])
+            },
+        }
+        for beneficiary_id, costs in costs_per_beneficiary.items()
+        for recurring in find_recurring(costs, today, True)
+    ]
+
+
+def fixed_costs(series, beneficiaries):
     monthly = []
-    for beneficiary_id, costs in costs_per_beneficiary.items():
-        for payment in find_recurring(costs, today, True):
-            if payment["is_active"]:
-                per_month = WEEKS_PER_MONTH / payment["weeks"] if payment["weeks"] else 1 / payment["months"]
-                name = beneficiaries[beneficiary_id]["name"] if beneficiary_id else payment["party"]
-                monthly.append({"name": name, "period": payment["period"], "cents": round(payment["cents"] * per_month)})
+    for recurring in series:
+        if recurring["is_active"]:
+            per_month = WEEKS_PER_MONTH / recurring["weeks"] if recurring["weeks"] else 1 / recurring["months"]
+            beneficiary_id = recurring["beneficiary_id"]
+            name = beneficiaries[beneficiary_id]["name"] if beneficiary_id else recurring["party"]
+            monthly.append({"name": name, "period": recurring["period"], "cents": round(recurring["cents"] * per_month)})
     return {"cents": sum(payment["cents"] for payment in monthly), "payments": sorted(monthly, key=lambda payment: payment["cents"])}
 
 
-def expenses(database, payees, month_count):
+def split_expenses(payee, recurring_ids):
+    recurring = sum(payment["cents"] for payment in payee["payments"] if payment["id"] in recurring_ids)
+    incidental = min(0, payee["cents"] - recurring)
+    return {"all": payee["cents"], "recurring": payee["cents"] - incidental, "incidental": incidental}
+
+
+def expenses(database, paid, kind, month_count):
+    payees = [{**payee, "cents": payee["expenses"][kind]} for payee in paid if payee["expenses"][kind]]
     categories = [
         {**category, "payees": [payee for payee in payees if category["name"] in payee["categories"]]} for category in list_categories(database)
     ]
@@ -213,16 +240,32 @@ def overview(database, today):
     payments = load_payments(database)
     measured = [payment for payment in payments if months[0] <= payment["date"] < month_start(today)]
     payees = group_by_payee(measured, find, beneficiaries)
-    paid = sorted((payee for payee in payees if payee["cents"] < 0), key=lambda payee: payee["cents"])
+    series = recurring_series(payments, find, today)
+    recurring_ids = set().union(
+        *(recurring["payment_ids"] for recurring in series if recurring["is_active"] or len(recurring["payment_ids"]) >= ENDED_SERIES_MINIMUM_PAYMENTS)
+    )
+    paid = [
+        {**payee, "expenses": split_expenses(payee, recurring_ids)}
+        for payee in sorted(payees, key=lambda payee: payee["cents"])
+        if payee["cents"] < 0
+    ]
     return {
         "period": {"from": f"{months[0]:%Y-%m}", "to": f"{months[-1]:%Y-%m}", "months": month_count},
         "net_worth": net_worth(database),
         "income": income(payees, months),
-        "fixed_costs": fixed_costs(payments, find, beneficiaries, today),
+        "fixed_costs": fixed_costs(series, beneficiaries),
         "trading212": trading212_growth(database, today),
-        "expenses": expenses(database, paid, month_count),
+        "expenses": {kind: expenses(database, paid, kind, month_count) for kind in EXPENSE_KINDS},
         "beneficiaries": [
-            {"id": payee["id"], "name": payee["name"], "categories": payee["categories"], "cents": round(payee["cents"] / month_count)} for payee in paid
+            {
+                "id": payee["id"],
+                "name": payee["name"],
+                "categories": payee["categories"],
+                "cents": round(payee["cents"] / month_count),
+                "recurring": round(payee["expenses"]["recurring"] / month_count),
+                "incidental": round(payee["expenses"]["incidental"] / month_count),
+            }
+            for payee in paid
         ],
     }
 

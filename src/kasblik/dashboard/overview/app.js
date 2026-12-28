@@ -5,6 +5,11 @@ import { inRange, rangeStart } from "./payment-range.js";
 const UNCATEGORIZED = "Not categorised";
 const FIRST_BENEFICIARIES = 40;
 const PAYERS_SHOWN = 3;
+const EXPENSE_KINDS = [
+  { kind: "all", label: "All", adjective: "" },
+  { kind: "recurring", label: "Recurring only", adjective: "recurring " },
+  { kind: "incidental", label: "Incidental only", adjective: "incidental " },
+];
 const PAYMENT_RANGES = [
   { label: "All time", months: null },
   { label: "3 years", months: 36 },
@@ -14,6 +19,7 @@ const PAYMENT_RANGES = [
 const GROUP_COLORS = { Cash: "series-1", Investments: "series-2" };
 
 const chosenCategories = new Set();
+let expenseKind = EXPENSE_KINDS[0];
 let isShowingAll = false;
 let data;
 let selectedPayee = null;
@@ -136,23 +142,43 @@ function toggleCategory(name) {
   showChoice();
 }
 
-function showCategories({ cents, categories }) {
+function expenseSegments(category) {
+  const isStacked = expenseKind.kind === "all";
+  const segments = EXPENSE_KINDS.slice(1)
+    .filter(({ kind }) => isStacked || kind === expenseKind.kind)
+    .map(({ kind, label }) => ({ kind, label, cents: data.expenses[kind].categories.find(({ name }) => name === category.name)?.cents ?? 0 }));
+  return segments.filter((segment) => segment.cents);
+}
+
+function showCategories() {
+  const { cents, categories } = data.expenses[expenseKind.kind];
   const largest = Math.max(...categories.map((category) => -category.cents));
   const { from, to } = data.period;
-  document.getElementById("categories-summary").textContent = `${formatWholeMoney(-cents)} per month in total, ${formatMonth(from)} to ${formatMonth(to)}`;
+  document.getElementById("categories-summary").textContent = `${formatWholeMoney(-cents)} ${expenseKind.adjective}per month in total, ${formatMonth(from)} to ${formatMonth(to)}`;
+  document.getElementById("categories-legend").hidden = expenseKind.kind !== "all";
   fill(
     "category-bars",
     ...categories.map((category) => {
       const name = category.name ?? UNCATEGORIZED;
+      const segments = expenseSegments(category);
+      const amounts = segments.length > 1 ? segments.map((segment) => `${segment.label.replace(" only", "")} ${formatWholeMoney(-segment.cents)}`).join(", ") : "";
       const bar = element(
         "button",
         {
           type: "button",
           className: category.name ? "bar" : "bar uncategorized",
-          title: [category.description, plural(category.payees, "beneficiary", "beneficiaries"), `${percent(category.cents / cents)} of all expenses`].filter(Boolean).join("\n"),
+          title: [category.description, amounts, plural(category.payees, "beneficiary", "beneficiaries"), `${percent(category.cents / cents)} of all ${expenseKind.adjective}expenses`].filter(Boolean).join("\n"),
         },
         element("span", { className: "bar-name", textContent: name }),
-        element("span", { className: "bar-track" }, element("span", { className: "bar-fill" })),
+        element(
+          "span",
+          { className: "bar-track" },
+          ...segments.map((segment) => {
+            const part = element("span", { className: `bar-fill ${segment.kind}` });
+            part.style.flexGrow = -segment.cents;
+            return part;
+          }),
+        ),
         element("span", { className: "bar-value", textContent: formatWholeMoney(-category.cents) }),
       );
       bar.style.setProperty("--length", -category.cents / largest);
@@ -172,8 +198,8 @@ function showCategories({ cents, categories }) {
         : "";
 }
 
-function showFilter({ categories }) {
-  const chips = categories.map((category) => {
+function showFilter() {
+  const chips = data.expenses.all.categories.map((category) => {
     const chip = element("button", { type: "button", className: "chip", textContent: category.name ?? UNCATEGORIZED });
     chip.dataset.category = category.name ?? "";
     chip.addEventListener("click", () => toggleCategory(category.name));
@@ -189,17 +215,22 @@ function showFilter({ categories }) {
 
 function showChoice() {
   const isFiltered = chosenCategories.size > 0;
+  for (const button of document.querySelectorAll("#expense-kind button")) {
+    button.setAttribute("aria-pressed", button.value === expenseKind.kind);
+  }
   for (const button of document.querySelectorAll("[data-category]")) {
     button.setAttribute("aria-pressed", chosenCategories.has(button.dataset.category || null));
   }
   document.getElementById("category-bars").classList.toggle("filtered", isFiltered);
   document.getElementById("clear-filter").hidden = !isFiltered;
 
-  const matching = data.beneficiaries.filter(
-    ({ categories }) => !isFiltered || categories.some((name) => chosenCategories.has(name)) || (!categories.length && chosenCategories.has(null)),
-  );
+  const matching = data.beneficiaries
+    .filter(({ categories }) => !isFiltered || categories.some((name) => chosenCategories.has(name)) || (!categories.length && chosenCategories.has(null)))
+    .map((beneficiary) => ({ ...beneficiary, cents: expenseKind.kind === "all" ? beneficiary.cents : beneficiary[expenseKind.kind] }))
+    .filter((beneficiary) => beneficiary.cents)
+    .sort((first, second) => first.cents - second.cents);
   const total = matching.reduce((sum, beneficiary) => sum + beneficiary.cents, 0);
-  document.getElementById("beneficiaries-summary").textContent = `${plural(matching.length, "beneficiary", "beneficiaries")}, ${formatWholeMoney(-total)} per month`;
+  document.getElementById("beneficiaries-summary").textContent = `${plural(matching.length, "beneficiary", "beneficiaries")}, ${formatWholeMoney(-total)} ${expenseKind.adjective}per month`;
   const shown = isShowingAll ? matching : matching.slice(0, FIRST_BENEFICIARIES);
   fill(
     "beneficiaries",
@@ -296,6 +327,20 @@ function showPayments() {
 }
 
 fill(
+  "expense-kind",
+  ...EXPENSE_KINDS.map((choice) => {
+    const button = element("button", { type: "button", value: choice.kind, textContent: choice.label });
+    button.addEventListener("click", () => {
+      expenseKind = choice;
+      isShowingAll = false;
+      showCategories();
+      showChoice();
+    });
+    return button;
+  }),
+);
+
+fill(
   "payments-range",
   ...PAYMENT_RANGES.map(({ label, months }) => {
     const button = element("button", { type: "button", value: String(months), textContent: label });
@@ -341,8 +386,8 @@ async function start() {
   showIncome(data.income);
   showFixedCosts(data.fixed_costs);
   showGrowth(data.trading212);
-  showCategories(data.expenses);
-  showFilter(data.expenses);
+  showCategories();
+  showFilter();
   showChoice();
   status.hidden = true;
   document.getElementById("overview").hidden = false;

@@ -26,6 +26,10 @@ shorter. The running month is left out.
 
 - **Several categories:** a beneficiary counts fully in each of its categories, so a bar always
   equals the list filtered on it. Bars can add up to more than the total, which is shown.
+- **Recurring or incidental:** an expense is recurring when it belongs to a detected series that is
+  still active or has at least 3 payments, so an old price or a cancelled subscription stays
+  recurring. Refunds lower a payee's incidental expenses first. The choice applies to the bars and
+  the list; with both shown, the bars are stacked.
 - **Not categorised:** payees without a beneficiary get their own bar and filter.
 - **Own money:** transfers between own accounts, investments and payments to the household's own
   names aren't expenses.

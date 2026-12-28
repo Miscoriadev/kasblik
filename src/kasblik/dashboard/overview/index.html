@@ -29,8 +29,15 @@
 
         <div class="spending">
           <section class="card categories" aria-labelledby="categories-heading">
-            <h2 id="categories-heading">Average monthly expenses</h2>
-            <p class="secondary" id="categories-summary"></p>
+            <header class="categories-header">
+              <h2 id="categories-heading">Average monthly expenses</h2>
+              <div class="ranges" id="expense-kind" role="group" aria-label="Kind of expenses"></div>
+            </header>
+            <p class="secondary" id="categories-summary" aria-live="polite"></p>
+            <ul class="legend" id="categories-legend">
+              <li class="recurring">Recurring</li>
+              <li class="incidental">Incidental</li>
+            </ul>
             <div id="category-bars" class="bars"></div>
             <p class="muted" id="categories-note"></p>
           </section>
