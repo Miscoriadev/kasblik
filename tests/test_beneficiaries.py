@@ -411,9 +411,11 @@ def test_a_beneficiary_may_be_sent_its_own_name(spending, kiosk, name):
 )
 def test_a_refused_update_saves_nothing(spending, kiosk, changes):
     [other] = import_beneficiaries(spending, [{"name": "Other", "bank_names": ["OTHER"], "categories": ["Groceries"]}])
+    before = search_beneficiaries(spending, "o")
     with pytest.raises(ValueError, match=r"beneficiaries\[1\]"):
         update_beneficiaries(spending, [{"id": other["id"], "name": "Renamed"}, {"id": kiosk["id"], **changes}])
-    assert {beneficiary["name"] for beneficiary in search_beneficiaries(spending, "o")} == {"Kiosk", "Other"}
+    assert [beneficiary["name"] for beneficiary in before] == ["Kiosk", "Other"]
+    assert search_beneficiaries(spending, "o") == before
 
 
 def test_a_beneficiary_is_updated_once_per_call(spending, kiosk):
