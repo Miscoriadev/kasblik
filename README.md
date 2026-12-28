@@ -126,6 +126,13 @@ The footer shows when you last synced, how far the history goes back, when bank 
 ends and the accounts. Sync from there (it asks first and lists what it fetches), or jump
 to Imports & connections.
 
+### The overview page
+
+A second page at `http://localhost:8770/overview/` shows where you stand instead of what's
+ahead: net worth, average and last income, fixed costs, a year of Trading 212 growth, average
+monthly expenses per category, and who gets your money, filtered by category. Averages cover
+the last 12 full months. A beneficiary with several categories counts fully in each.
+
 ## How the forecast works
 
 The forecast contains money that comes back, plus an allowance for one-offs. It runs per
@@ -330,8 +337,8 @@ on the code itself read [AGENTS.md](https://github.com/NealimeKenna/kasblik/blob
 - **One currency.** All accounts are added up in your country's currency, without
   converting. Investment values assume a euro account.
 - **Categories only through an agent.** ING and Revolut don't send merchant categories. A
-  connected AI agent can label the businesses and people you pay, but the dashboard and the
-  forecast don't use the labels yet.
+  connected AI agent can label the businesses and people you pay, and the
+  overview page uses the labels; the main dashboard and the forecast don't.
 - **Tiingo allows 50 requests an hour.** The first price download for a large portfolio takes
   more than one sync; each sync says how many stocks are left.
 - **The forecast extrapolates the past.** One-offs swing 25 to 45% from year to year, and a
