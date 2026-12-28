@@ -10,6 +10,7 @@ from kasblik.beneficiaries import (
     list_categories,
     search_beneficiaries,
     uncategorized_expenditures,
+    update_beneficiaries,
 )
 from kasblik.database import open_database
 
@@ -278,3 +279,127 @@ def test_at_most_three_descriptions_are_given_latest_first_without_repeats(categ
         pay_to(categorized, f"2026-03-{day}", -100, "Kiosk", description=description)
     [kiosk] = uncategorized_expenditures(categorized)["payees"]
     assert kiosk["descriptions"] == ["repeated", "newer", "older"]
+
+
+@pytest.fixture
+def kiosk(spending):
+    pay_to(spending, "2026-03-01", -100, "KIOSK 2")
+    [beneficiary] = import_beneficiaries(spending, [{"name": "Kiosk", "bank_names": ["KIOSK 1"], "categories": ["Groceries"]}])
+    return beneficiary
+
+
+def test_an_update_replaces_only_the_given_lists(spending, kiosk):
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "bank_names": ["KIOSK 2"], "categories": ["Transport", "Groceries"]}])
+    assert updated == {**kiosk, "bank_names": ["kiosk 2"], "categories": ["Groceries", "Transport"], "pattern_matches": {}}
+    assert beneficiary_finder(spending)("KIOSK 1", None) is None
+
+
+def test_a_pattern_covers_changing_names_and_reports_them(spending, kiosk):
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK *"]}])
+    assert updated["pattern_matches"] == {"kiosk *": ["kiosk 1", "kiosk 2"]}
+    assert beneficiary_finder(spending)("Kiosk 777", None) == kiosk["id"]
+    assert beneficiary_finder(spending)("My Kiosk 777", None) is None
+
+
+def test_patterns_a_beneficiary_already_has_are_reported_and_not_checked_again(spending, kiosk):
+    update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK *"]}])
+    spending.execute("DELETE FROM transactions WHERE counterparty = 'KIOSK 2'")
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "name": "Newsstand"}])
+    assert updated["pattern_matches"] == {"kiosk *": ["kiosk 1"]}
+    [resent] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["kiosk *"]}])
+    assert resent["patterns"] == ["kiosk *"]
+
+
+@pytest.mark.parametrize("pattern", ["*", "k*", "KIOSK 1", "WEBSHOP*", " "])
+def test_patterns_that_are_too_broad_or_not_needed_are_refused(spending, kiosk, pattern):
+    with pytest.raises(ValueError, match=r"beneficiaries\[0\]"):
+        update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": [pattern]}])
+
+
+def test_payments_without_a_name_are_never_claimed_by_a_pattern(spending, kiosk):
+    for name in ("Known Shop", "Snowboard Shop", None):
+        pay_to(spending, "2026-03-02", -100, name)
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["*now*"]}])
+    assert updated["pattern_matches"] == {"*now*": ["known shop", "snowboard shop"]}
+    assert uncategorized_expenditures(spending)["payments_without_name"] == 1
+
+
+def test_match_order_is_exact_name_then_longest_pattern_then_account(spending, kiosk):
+    for name in ("KIOSK NORTH 1", "KIOSK NORTH 2"):
+        pay_to(spending, "2026-03-02", -100, name)
+    north, single = import_beneficiaries(
+        spending,
+        [
+            {"name": "Kiosk North", "accounts": ["NL00TEST0000000088"], "categories": ["Groceries"]},
+            {"name": "Single", "bank_names": ["KIOSK NORTH 9"], "categories": ["Groceries"]},
+        ],
+    )
+    update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["KIOSK *"]}, {"id": north["id"], "patterns": ["KIOSK NORTH *"]}])
+    find = beneficiary_finder(spending)
+    assert find("KIOSK NORTH 9", None) == single["id"]
+    assert find("KIOSK NORTH 5", None) == north["id"]
+    assert find("KIOSK 5", "NL00TEST0000000088") == kiosk["id"]
+
+
+def test_equally_long_patterns_go_to_the_lowest_id(spending, kiosk):
+    for name in ("KIOSK 1 WEST", "KIOSK 2 WEST"):
+        pay_to(spending, "2026-03-02", -100, name)
+    [west] = import_beneficiaries(spending, [{"name": "West", "bank_names": ["WEST"], "categories": ["Groceries"]}])
+    update_beneficiaries(spending, [{"id": west["id"], "patterns": ["* WEST"]}, {"id": kiosk["id"], "patterns": ["KIOSK*"]}])
+    assert beneficiary_finder(spending)("KIOSK 3 WEST", None) == kiosk["id"]
+
+
+def test_everything_but_the_star_is_literal(spending, kiosk):
+    for name in ("PAY *CAFE [1]", "PAY *CAFE [2]"):
+        pay_to(spending, "2026-03-02", -100, name)
+    update_beneficiaries(spending, [{"id": kiosk["id"], "patterns": ["PAY *CAFE [*]"]}])
+    find = beneficiary_finder(spending)
+    assert find("PAY *CAFE [3]", None) == kiosk["id"]
+    assert find("PAY *CAFE 3", None) is None
+
+
+def test_a_name_can_move_between_beneficiaries_in_one_call(spending, kiosk):
+    [other] = import_beneficiaries(spending, [{"name": "Other", "bank_names": ["OTHER"], "categories": ["Groceries"]}])
+    update_beneficiaries(spending, [{"id": other["id"], "bank_names": ["OTHER", "KIOSK 1"]}, {"id": kiosk["id"], "bank_names": ["KIOSK 2"]}])
+    assert beneficiary_finder(spending)("KIOSK 1", None) == other["id"]
+
+
+@pytest.mark.parametrize("name", ["Kiosk", "KIOSK"])
+def test_a_beneficiary_may_be_sent_its_own_name(spending, kiosk, name):
+    [updated] = update_beneficiaries(spending, [{"id": kiosk["id"], "name": name}])
+    assert updated["name"] == name
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"id": 999},
+        {"id": "1"},
+        {"id": True},
+        {},
+        {"bank_names": []},
+        {"categories": []},
+        {"categories": ["Travel"]},
+        {"names": ["KIOSK 2"]},
+        {"bank_names": "KIOSK 2"},
+        {"name": "Other"},
+        {"name": "renamed"},
+        {"bank_names": ["OTHER"]},
+    ],
+)
+def test_a_refused_update_saves_nothing(spending, kiosk, changes):
+    [other] = import_beneficiaries(spending, [{"name": "Other", "bank_names": ["OTHER"], "categories": ["Groceries"]}])
+    with pytest.raises(ValueError, match=r"beneficiaries\[1\]"):
+        update_beneficiaries(spending, [{"id": other["id"], "name": "Renamed"}, {"id": kiosk["id"], **changes}])
+    assert {beneficiary["name"] for beneficiary in search_beneficiaries(spending, "o")} == {"Kiosk", "Other"}
+
+
+def test_a_beneficiary_is_updated_once_per_call(spending, kiosk):
+    with pytest.raises(ValueError, match=r"beneficiaries\[1\].*beneficiaries\[0\]"):
+        update_beneficiaries(spending, [{"id": kiosk["id"], "name": "First"}, {"id": kiosk["id"], "name": "Second"}])
+
+
+@pytest.mark.parametrize("refused", [[], None, {"id": 1}, ["Kiosk"]])
+def test_updates_must_be_a_list_of_objects(spending, refused):
+    with pytest.raises(ValueError, match="beneficiaries"):
+        update_beneficiaries(spending, refused)

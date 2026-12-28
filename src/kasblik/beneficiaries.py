@@ -1,10 +1,16 @@
+import re
+
 from kasblik.cash_flows import TRADING212_DEPOSIT, UNKNOWN_PARTY, load_card_flows, load_cash_flows
 from kasblik.model import household_keys, is_household
 
 CATEGORY_NAME_MAX_LENGTH = 30
 UNCATEGORIZED_MAX_LIMIT = 100
 DESCRIPTIONS_PER_PAYEE = 3
+PATTERN_MINIMUM_CHARACTERS = 3
+PATTERN_MINIMUM_NAMES = 2
+NAMELESS_PARTIES = ("", UNKNOWN_PARTY)
 IMPORT_FIELDS = {"name", "bank_names", "accounts", "categories"}
+UPDATE_FIELDS = {"id", "name", "bank_names", "accounts", "patterns", "categories"}
 IDENTIFIER_FIELDS = {"name": "bank_names", "account": "accounts", "pattern": "patterns"}
 
 
@@ -51,15 +57,23 @@ def normalized_account(account):
     return "".join(account.split()).upper()
 
 
+def pattern_expression(pattern):
+    return re.compile(".*".join(map(re.escape, pattern.split("*"))))
+
+
+def names_matching(pattern, names):
+    return sorted(filter(pattern_expression(pattern).fullmatch, names))
+
+
 def refuse_repeat_within_batch(label, kind, value, owner_id, batch_ids):
     if owner_id in batch_ids:
         raise ValueError(f'{label}: {kind} "{value}" is already used by beneficiaries[{batch_ids.index(owner_id)}]')
 
 
-def checked_name(database, value, label, batch_ids):
+def checked_name(database, value, label, batch_ids, own_id=None):
     name = checked_text(value, f"{label} name")
     for beneficiary in database.execute("SELECT id, name FROM beneficiaries"):
-        if normalized_name(beneficiary["name"]) == normalized_name(name):
+        if beneficiary["id"] != own_id and normalized_name(beneficiary["name"]) == normalized_name(name):
             refuse_repeat_within_batch(label, "name", name, beneficiary["id"], batch_ids)
             raise ValueError(
                 f"{label}: {beneficiary['name']} already exists (id {beneficiary['id']}); use update_beneficiaries to change it"
@@ -147,6 +161,83 @@ def import_beneficiaries(database, beneficiaries):
     return [saved[beneficiary_id] for beneficiary_id in imported_ids]
 
 
+def update_beneficiaries(database, beneficiaries):
+    if not isinstance(beneficiaries, list) or not beneficiaries:
+        raise ValueError("beneficiaries must be a non-empty list")
+    with database:
+        stored = read_beneficiaries(database)
+        updated_ids = []
+        updates = []
+        for index, beneficiary in enumerate(beneficiaries):
+            label = f"beneficiaries[{index}]"
+            if not isinstance(beneficiary, dict):
+                raise ValueError(f"{label} must be an object")
+            unknown_fields = set(beneficiary) - UPDATE_FIELDS
+            if unknown_fields:
+                raise ValueError(f"{label} has unknown fields: {', '.join(sorted(map(str, unknown_fields)))}")
+            beneficiary_id = beneficiary.get("id")
+            if type(beneficiary_id) is not int or beneficiary_id not in stored:
+                raise ValueError(f"{label} needs the id of a beneficiary; find it with search_beneficiaries")
+            if beneficiary_id in updated_ids:
+                raise ValueError(f"{label}: id {beneficiary_id} is already updated by beneficiaries[{updated_ids.index(beneficiary_id)}]")
+            if set(beneficiary) == {"id"}:
+                raise ValueError(f"{label} has nothing to change")
+            changes = {}
+            if "name" in beneficiary:
+                changes["name"] = checked_name(database, beneficiary["name"], label, [], beneficiary_id)
+            for kind, field in IDENTIFIER_FIELDS.items():
+                if field in beneficiary:
+                    normalized = normalized_account if kind == "account" else normalized_name
+                    changes[field] = checked_identifiers(beneficiary[field], f"{label} {field}", normalized)
+            if "categories" in beneficiary:
+                changes["categories"] = checked_categories(database, beneficiary["categories"], f"{label} categories")
+            if not any({**stored[beneficiary_id], **changes}[field] for field in IDENTIFIER_FIELDS.values()):
+                raise ValueError(f"{label} needs at least one bank name, account or pattern")
+            updated_ids.append(beneficiary_id)
+            updates.append((label, beneficiary_id, changes))
+        payee_names = set()
+        if any({**stored[beneficiary_id], **changes}["patterns"] for _, beneficiary_id, changes in updates):
+            payee_names = {normalized_name(payment["party"]) for payment in expenditures(database)} - set(NAMELESS_PARTIES)
+        for _, beneficiary_id, changes in updates:
+            for kind, field in IDENTIFIER_FIELDS.items():
+                if field in changes:
+                    database.execute(
+                        "DELETE FROM beneficiary_identifiers WHERE beneficiary_id = ? AND kind = ?", (beneficiary_id, kind)
+                    )
+        for label, beneficiary_id, changes in updates:
+            if "name" in changes:
+                name = checked_name(database, changes["name"], label, updated_ids, beneficiary_id)
+                database.execute("UPDATE beneficiaries SET name = ? WHERE id = ?", (name, beneficiary_id))
+            for pattern in changes.get("patterns", []):
+                if pattern in stored[beneficiary_id]["patterns"]:
+                    continue
+                if "*" not in pattern:
+                    raise ValueError(f'{label}: pattern "{pattern}" has no *; put an exact name in bank_names')
+                if sum(map(str.isalnum, pattern)) < PATTERN_MINIMUM_CHARACTERS:
+                    raise ValueError(f'{label}: pattern "{pattern}" needs at least {PATTERN_MINIMUM_CHARACTERS} letters or digits')
+                if len(names_matching(pattern, payee_names)) < PATTERN_MINIMUM_NAMES:
+                    raise ValueError(
+                        f'{label}: pattern "{pattern}" must cover at least {PATTERN_MINIMUM_NAMES} payee names; '
+                        "put a single name in bank_names"
+                    )
+            for kind, field in IDENTIFIER_FIELDS.items():
+                add_identifiers(database, beneficiary_id, kind, changes.get(field, []), label, [])
+            if "categories" in changes:
+                database.execute("DELETE FROM beneficiary_categories WHERE beneficiary_id = ?", (beneficiary_id,))
+                database.executemany(
+                    "INSERT INTO beneficiary_categories (beneficiary_id, category_name) VALUES (?, ?)",
+                    [(beneficiary_id, category) for category in changes["categories"]],
+                )
+    saved = read_beneficiaries(database)
+    return [
+        {
+            **saved[beneficiary_id],
+            "pattern_matches": {pattern: names_matching(pattern, payee_names) for pattern in saved[beneficiary_id]["patterns"]},
+        }
+        for beneficiary_id in updated_ids
+    ]
+
+
 def search_beneficiaries(database, text):
     text = checked_text(text, "text")
     matches = [
@@ -167,8 +258,17 @@ def beneficiary_finder(database):
         for row in database.execute("SELECT kind, value, beneficiary_id FROM beneficiary_identifiers")
     }
 
+    patterns = sorted(
+        ((value, beneficiary_id) for (kind, value), beneficiary_id in owners.items() if kind == "pattern"),
+        key=lambda item: (item[0].count("*") - len(item[0]), item[1]),
+    )
+    expressions = [(pattern_expression(pattern), beneficiary_id) for pattern, beneficiary_id in patterns]
+
     def find(party, account):
-        found = owners.get(("name", normalized_name(party)))
+        payee_name = normalized_name(party)
+        found = owners.get(("name", payee_name))
+        if found is None and payee_name not in NAMELESS_PARTIES:
+            found = next((beneficiary_id for expression, beneficiary_id in expressions if expression.fullmatch(payee_name)), None)
         if found is None and account:
             return owners.get(("account", normalized_account(account)))
         return found
@@ -194,7 +294,7 @@ def uncategorized_expenditures(database, limit=10):
     payments_without_name = 0
     for payment in sorted(expenditures(database), key=lambda payment: payment["date"], reverse=True):
         payee_name = normalized_name(payment["party"])
-        has_name = payee_name not in ("", UNKNOWN_PARTY)
+        has_name = payee_name not in NAMELESS_PARTIES
         account = payment["counterparty_account"]
         if has_name and account:
             payee_names_per_account.setdefault(normalized_account(account), set()).add(payee_name)
